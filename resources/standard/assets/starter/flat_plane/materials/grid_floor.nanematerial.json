@@ -1,0 +1,22 @@
+{
+  "kind": "material",
+  "name": "grid_floor",
+  "pbr": {
+    "ambient_occlusion": 1.0,
+    "base_color": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "ior": 1.5,
+    "metallic": 0.0,
+    "model": "standard",
+    "roughness": 0.8500000238418579
+  },
+  "schema": "nane.asset",
+  "textures": {
+    "base_color": "textures/grid_floor.nanetexture.json"
+  },
+  "version": 1
+}

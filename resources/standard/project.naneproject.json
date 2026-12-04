@@ -1,0 +1,10 @@
+{
+  "description": "",
+  "executable": "new_game.exe",
+  "format": "nane_project",
+  "icon": "icon.ico",
+  "name": "New Game",
+  "startup_scene": "scenes/editor_scene.json",
+  "template": "standard",
+  "version": 1
+}

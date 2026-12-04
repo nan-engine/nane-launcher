@@ -1,0 +1,20 @@
+{
+  "kind": "material",
+  "name": "cube_amber",
+  "pbr": {
+    "ambient_occlusion": 1.0,
+    "base_color": [
+      0.9200000166893005,
+      0.5600000023841858,
+      0.18000000715255737,
+      1.0
+    ],
+    "ior": 1.5,
+    "metallic": 0.15000000596046448,
+    "model": "standard",
+    "roughness": 0.3199999928474426
+  },
+  "schema": "nane.asset",
+  "textures": {},
+  "version": 1
+}

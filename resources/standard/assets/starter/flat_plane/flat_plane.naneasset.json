@@ -1,0 +1,32 @@
+{
+  "geometry": {
+    "index_count": 6,
+    "index_type": "uint32",
+    "primitive": "triangles",
+    "vertex_count": 4,
+    "vertex_layout": {
+      "normal": "float3",
+      "position": "float3",
+      "tangent": "float4",
+      "texcoord0": "float2"
+    },
+    "vertex_stride": 48
+  },
+  "kind": "model",
+  "materials": [
+    "materials/grid_floor.nanematerial.json"
+  ],
+  "mesh": "mesh/flat_plane.nanemesh",
+  "name": "flat_plane",
+  "schema": "nane.asset",
+  "submeshes": [
+    {
+      "first_index": 0,
+      "index_count": 6,
+      "material": "materials/grid_floor.nanematerial.json",
+      "material_index": 0,
+      "name": "main"
+    }
+  ],
+  "version": 1
+}

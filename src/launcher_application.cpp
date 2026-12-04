@@ -1243,11 +1243,13 @@ void LauncherApplication::build_header_bar() {
         const auto size = SearchPathW(nullptr, L"pythonw.exe", nullptr, 32768, interpreter, nullptr);
         const auto bin = executable_directory();
         std::string error;
-        if (!size || size >= 32768 || !bin) {
-            error = "Install Python 3 with Tk and add pythonw.exe to PATH to open the catalog.";
-        } else {
+        if (bin && std::filesystem::is_regular_file(*bin / "nane_catalog.exe")) {
+            static_cast<void>(launch_detached_executable(*bin / "nane_catalog.exe", {}, *bin, error));
+        } else if (size && size < 32768 && bin) {
             const std::vector<std::string> args{path_to_utf8_str(*bin / "catalog.pyw")};
             static_cast<void>(launch_detached_executable(interpreter, args, *bin, error));
+        } else {
+            error = "Use the packaged launcher or install Python 3 with Tk and add pythonw.exe to PATH.";
         }
         if (!error.empty()) {
             status_message_ = error;

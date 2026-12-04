@@ -1,0 +1,10 @@
+{
+  "color_space": "srgb",
+  "decode": "deferred",
+  "kind": "texture",
+  "name": "grid_floor",
+  "schema": "nane.asset",
+  "source": "textures/grid_floor.png",
+  "usage": "base_color",
+  "version": 1
+}

@@ -1,0 +1,32 @@
+{
+  "geometry": {
+    "index_count": 36,
+    "index_type": "uint32",
+    "primitive": "triangles",
+    "vertex_count": 24,
+    "vertex_layout": {
+      "normal": "float3",
+      "position": "float3",
+      "tangent": "float4",
+      "texcoord0": "float2"
+    },
+    "vertex_stride": 48
+  },
+  "kind": "model",
+  "materials": [
+    "materials/cube_amber.nanematerial.json"
+  ],
+  "mesh": "mesh/accent_cube.nanemesh",
+  "name": "accent_cube",
+  "schema": "nane.asset",
+  "submeshes": [
+    {
+      "first_index": 0,
+      "index_count": 36,
+      "material": "materials/cube_amber.nanematerial.json",
+      "material_index": 0,
+      "name": "main"
+    }
+  ],
+  "version": 1
+}

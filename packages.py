@@ -2,18 +2,25 @@
 from contextlib import contextmanager
 import hashlib
 import json
-import msvcrt
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import urlopen
 import zipfile
 
-HOME = Path(os.environ.get("NANE_LAUNCHER_HOME") or Path(os.environ["LOCALAPPDATA"]) / "nane" / "launcher")
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    import msvcrt
+    data_home = Path(os.environ["LOCALAPPDATA"])
+else:
+    import fcntl
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+HOME = Path(os.environ.get("NANE_LAUNCHER_HOME") or data_home / "nane" / "launcher")
 PRODUCTS = {
     "nane": ("nane", "nane_editor.exe"),
     "nane-character": ("Character Studio", "nane_character_studio.exe"),
@@ -21,7 +28,7 @@ PRODUCTS = {
 }
 CONFIGS = ("Release", "Debug", "ASan")
 ORG = "https://github.com/nan-engine"
-NO_WINDOW = subprocess.CREATE_NO_WINDOW
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def state():
@@ -37,37 +44,66 @@ def lock(name):
     with (HOME / name).open("a+b") as handle:
         handle.seek(0)
         try:
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            if WINDOWS:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise RuntimeError("Another catalog operation is in progress. Try again when it finishes.") from exc
         try:
             yield
         finally:
             handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            if WINDOWS:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def activate(product, label, folder):
-    folder = Path(folder).resolve()
-    names = [PRODUCTS[product][1]]
-    if product == "nane":
-        names.append("nane.exe")
-    for name in names:
-        if not (folder / name).is_file():
-            raise ValueError(f"Missing {name} in {folder}")
-    row = dict(product=product, label=label, bin=str(folder))
+@contextmanager
+def edit_state():
     with lock("catalog.lock"):
         data = state()
-        data["installed"] = [r for r in data["installed"] if (r["product"], r["bin"]) != (product, str(folder))]
-        data["installed"].append(row)
-        data["active"][product] = str(folder)
+        yield data
         tmp = HOME / "catalog.json.tmp"
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         tmp.replace(HOME / "catalog.json")
 
 
+def executable(folder, name):
+    folder = Path(folder)
+    native = folder / name.removesuffix(".exe")
+    if not WINDOWS and native.is_file() and os.access(native, os.X_OK):
+        return native
+    exe = folder / name
+    if exe.is_file():
+        return exe
+    raise ValueError(f"Missing {name} in {folder}")
+
+
+def activate(product, label, folder):
+    folder = Path(folder).resolve()
+    executable(folder, PRODUCTS[product][1])
+    if product == "nane":
+        executable(folder, "nane.exe")
+    row = dict(product=product, label=label, bin=str(folder))
+    with edit_state() as data:
+        data["installed"] = [r for r in data["installed"] if (r["product"], r["bin"]) != (product, str(folder))]
+        data["installed"].append(row)
+        data["active"][product] = str(folder)
+
+
+def external_env():
+    env = dict(os.environ)
+    if "LD_LIBRARY_PATH_ORIG" in env:
+        env["LD_LIBRARY_PATH"] = env.pop("LD_LIBRARY_PATH_ORIG")
+    elif not WINDOWS and getattr(sys, "frozen", False):
+        env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
 def git(*args, cwd=None):
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    env = {**external_env(), "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
     p = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, encoding="utf-8",
                        errors="replace", creationflags=NO_WINDOW, timeout=600)
     if p.returncode:
@@ -135,6 +171,13 @@ def install(product, tag, oid, configs, progress, remote=None):
             return
         progress(f"Fetching {product} at {tag}…")
         checkout(source, remote, tag, oid)
+        if not WINDOWS:
+            with edit_state() as data:
+                sources = data.setdefault("sources", [])
+                row = dict(product=product, label=tag, path=str(source))
+                if row not in sources:
+                    sources.append(row)
+            return f"Source downloaded to {source}. This tag builds on Windows x64."
         # Keep this checkout at a stable path. CMake stores absolute source and build paths.
         for cfg in configs:
             tree = source / "build" / ("windows-" + cfg.lower())
@@ -158,11 +201,27 @@ def install(product, tag, oid, configs, progress, remote=None):
             activate(product, f"{tag} · {cfg}", tree / "bin")
 
 
+def launch(product, name, project=None):
+    folder = state()["active"].get(product)
+    if not folder:
+        raise ValueError("Install or attach a runnable version first.")
+    exe = executable(folder, name)
+    args = [str(exe)]
+    if not WINDOWS and exe.suffix.lower() == ".exe":
+        wine = shutil.which("wine")
+        if not wine:
+            raise ValueError("This installation contains Windows executables. Install Wine to run them on Linux.")
+        args.insert(0, wine)
+        if project:
+            # Wine maps the Unix filesystem under its Z: drive.
+            project = "Z:" + str(Path(project).resolve()).replace("/", chr(92))
+    if project:
+        args.extend(["--project", str(project)])
+    kwargs = {} if WINDOWS else {"env": external_env()}
+    subprocess.Popen(args, cwd=exe.parent, creationflags=NO_WINDOW, **kwargs)
+
+
 def open_studio(product):
     if product == "nane":
         raise ValueError("Select a studio.")
-    folder = state()["active"].get(product)
-    if not folder:
-        raise ValueError("Install or attach a studio first.")
-    exe = Path(folder) / PRODUCTS[product][1]
-    subprocess.Popen([str(exe)], cwd=exe.parent, creationflags=NO_WINDOW)
+    launch(product, PRODUCTS[product][1])

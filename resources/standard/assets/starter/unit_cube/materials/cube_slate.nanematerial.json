@@ -1,0 +1,20 @@
+{
+  "kind": "material",
+  "name": "cube_slate",
+  "pbr": {
+    "ambient_occlusion": 1.0,
+    "base_color": [
+      0.7200000286102295,
+      0.7599999904632568,
+      0.8199999928474426,
+      1.0
+    ],
+    "ior": 1.5,
+    "metallic": 0.05000000074505806,
+    "model": "standard",
+    "roughness": 0.44999998807907104
+  },
+  "schema": "nane.asset",
+  "textures": {},
+  "version": 1
+}

@@ -1,0 +1,168 @@
+{
+  "format": "nane_prefab",
+  "nodes": [
+    {
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "expanded": true,
+      "kind": "folder",
+      "name": "Starter Cubes",
+      "parent": null,
+      "pbr": {
+        "ambient_occlusion": 1.0,
+        "ior": 1.5,
+        "metallic": 0.0,
+        "model": "standard",
+        "roughness": 0.6499999761581421,
+        "subsurface_profile": "none",
+        "subsurface_strength": 0.0
+      },
+      "transform": {
+        "rotation_degrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "uuid": "8df3de63-c7c4-443c-9f26-4558ba74fb29",
+      "visible": true
+    },
+    {
+      "asset_path": "starter/unit_cube/unit_cube.naneasset.json",
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "expanded": true,
+      "kind": "model",
+      "name": "Unit Cube",
+      "parent": 0,
+      "pbr": {
+        "ambient_occlusion": 1.0,
+        "ior": 1.5,
+        "metallic": 0.0,
+        "model": "standard",
+        "roughness": 0.6499999761581421,
+        "subsurface_profile": "none",
+        "subsurface_strength": 0.0
+      },
+      "transform": {
+        "rotation_degrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.5,
+          0.0
+        ]
+      },
+      "uuid": "a34bd483-156f-47c4-a734-3b44bd4e11e1",
+      "visible": true
+    },
+    {
+      "asset_path": "starter/accent_cube/accent_cube.naneasset.json",
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "expanded": true,
+      "kind": "model",
+      "name": "Accent Cube",
+      "parent": 0,
+      "pbr": {
+        "ambient_occlusion": 1.0,
+        "ior": 1.5,
+        "metallic": 0.0,
+        "model": "standard",
+        "roughness": 0.6499999761581421,
+        "subsurface_profile": "none",
+        "subsurface_strength": 0.0
+      },
+      "transform": {
+        "rotation_degrees": [
+          0.0,
+          24.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "translation": [
+          1.75,
+          0.5,
+          -0.6499999761581421
+        ]
+      },
+      "uuid": "828bd07f-3a76-4f72-bd58-830235b4efe2",
+      "visible": true
+    },
+    {
+      "color": [
+        0.2199999988079071,
+        0.5199999809265137,
+        0.8799999952316284,
+        1.0
+      ],
+      "expanded": true,
+      "kind": "cube",
+      "name": "Small Cube",
+      "parent": 0,
+      "pbr": {
+        "ambient_occlusion": 1.0,
+        "ior": 1.5,
+        "metallic": 0.10000000149011612,
+        "model": "standard",
+        "roughness": 0.36000001430511475,
+        "subsurface_profile": "none",
+        "subsurface_strength": 0.0
+      },
+      "transform": {
+        "rotation_degrees": [
+          0.0,
+          -18.0,
+          0.0
+        ],
+        "scale": [
+          0.3499999940395355,
+          0.3499999940395355,
+          0.3499999940395355
+        ],
+        "translation": [
+          -1.5499999523162842,
+          0.3499999940395355,
+          0.44999998807907104
+        ]
+      },
+      "uuid": "38f5bcc8-5861-4010-afa6-115e953d5241",
+      "visible": true
+    }
+  ],
+  "version": 1
+}
