@@ -1,7 +1,8 @@
 #pragma once
 
 #include "gui_window.hpp"
-#include "editor_ui_kit.hpp"
+#include "catalog_panel.hpp"
+#include "project_view.hpp"
 #include "icon_system.hpp"
 #include "project_system.hpp"
 
@@ -67,12 +68,7 @@ public:
     [[nodiscard]] int run(int argc, char** argv);
 
 private:
-    enum class FilterTab : std::uint8_t {
-        all,
-        pinned,
-        ready,
-        missing,
-    };
+    using FilterTab = launcher_view::FilterTab;
 
     enum class FolderPickerTarget : std::uint8_t {
         none,
@@ -90,6 +86,7 @@ private:
         RenderPreview icon_preview{};
     };
 
+    static launcher_view::Card card_data(const CachedProjectItem& item);
     [[nodiscard]] bool parse_cli(
         int argc,
         char** argv,
@@ -151,6 +148,8 @@ private:
     bool icon_previews_dirty_ = false;
     std::uint32_t rendered_frames_ = 0U;
     bool resize_requested_ = false;
+    catalog::Panel catalog_;
+    bool catalog_open_ = false;
     bool running_ = false;
     bool sdl_initialized_ = false;
     bool gui_initialized_ = false;

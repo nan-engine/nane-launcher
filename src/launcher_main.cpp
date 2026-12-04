@@ -5,6 +5,7 @@
 
 int main(const int argc, char** argv) {
     try {
+        if (auto result = catalog::cli(argc, argv)) return *result;
         nane::LauncherApplication application;
         return application.run(argc, argv);
     } catch (const std::exception& error) {
