@@ -1,0 +1,11 @@
+# Record only files installed by this component, including files under runtime/.
+set(root "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
+set(inventory "")
+foreach(file IN LISTS CMAKE_INSTALL_MANIFEST_FILES)
+    file(RELATIVE_PATH relative "${CMAKE_INSTALL_PREFIX}" "${file}")
+    if(relative MATCHES "^\\.\\." OR IS_ABSOLUTE "${relative}")
+        message(FATAL_ERROR "Unexpected installed file: ${file}")
+    endif()
+    string(APPEND inventory "${relative}\n")
+endforeach()
+file(WRITE "${root}/launcher-files.txt" "${inventory}launcher-files.txt\n")

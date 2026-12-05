@@ -34,5 +34,8 @@ std::string install(const Product &, const Tag &, const std::vector<std::string>
                     const Progress &);
 void launch(const Product &, const fs::path &project = {}, bool game = false,
             const std::vector<std::string> &options = {});
+std::string run(const std::vector<std::string>& args, const fs::path &dir = {}, const fs::path &log = {},
+                const std::vector<std::pair<std::string, std::string>>& env = {}, bool detach = false);
+void unpack(const fs::path& zip, const fs::path& dest);
 std::optional<int> cli(int argc, char **argv);
 } // namespace catalog

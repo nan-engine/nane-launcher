@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <fstream>
 #include <imgui.h>
 
 namespace catalog {
@@ -64,6 +65,56 @@ std::optional<fs::path> DirectoryPicker::draw() {
     return result;
 }
 
+void ReleasePicker::refresh(bool launcher) {
+    if (busy())
+        return;
+    status_ = "Reading releases from GitHub...";
+    listing_ = std::async(std::launch::async, [launcher] { return releases::list(launcher); });
+}
+bool ReleasePicker::poll() {
+    using namespace std::chrono_literals;
+    try {
+        if (listing_.valid() && listing_.wait_for(0s) == std::future_status::ready) {
+            versions_ = listing_.get();
+            selected_ = 0;
+            status_ = versions_.empty() ? "No compatible releases available." : "";
+        }
+        if (install_.valid() && install_.wait_for(0s) == std::future_status::ready) {
+            status_ = install_.get();
+            return true;
+        }
+    } catch (const std::exception &error) {
+        status_ = error.what();
+    }
+    return false;
+}
+void ReleasePicker::draw(bool launcher) {
+    ImGui::BeginDisabled(busy());
+    if (ImGui::Button("Refresh releases"))
+        refresh(launcher);
+    ImGui::SameLine();
+    if (ImGui::BeginCombo("Version",
+                          versions_.empty() ? "Select a release" : versions_[selected_].tag.c_str())) {
+        for (size_t i = 0; i < versions_.size(); ++i)
+            if (ImGui::Selectable(versions_[i].tag.c_str(), i == selected_))
+                selected_ = i;
+        ImGui::EndCombo();
+    }
+    ImGui::BeginDisabled(versions_.empty() || busy());
+    if (ImGui::Button(launcher ? "Install and restart" : "Download and use")) {
+        status_ = "Downloading and verifying the release...";
+        install_ = std::async(std::launch::async, [launcher, release = versions_[selected_]] {
+            if (!launcher)
+                return releases::install_engine(release);
+            releases::prepare_update(release);
+            return std::string("Restarting...");
+        });
+    }
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    ImGui::TextWrapped("%s", status_.c_str());
+}
+
 Panel::Panel() { reload(); }
 void Panel::reload() {
     try {
@@ -72,12 +123,40 @@ void Panel::reload() {
         message_ = e.what();
     }
 }
-bool Panel::window(bool& open) {
-    if (!open) return false;
+bool Panel::window(bool &open, bool &updates_open) {
+    if (updates_.poll()) {
+        SDL_Event quit{};
+        quit.type = SDL_EVENT_QUIT;
+        SDL_PushEvent(&quit);
+    }
+    if (updates_open) {
+        if (!showing_updates_) {
+            updates_.refresh(true);
+            previous_update_error_.clear();
+            if (const auto *base = SDL_GetBasePath()) {
+                std::ifstream log(from_utf8(base) / ".nane-update-error.txt");
+                std::getline(log, previous_update_error_);
+            }
+        }
+        ImGui::SetNextWindowSize({520, 220}, ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Launcher updates", &updates_open)) {
+            ImGui::Text("Installed version: %s  /  %s", NANE_LAUNCHER_VERSION, releases::platform);
+            if (!previous_update_error_.empty())
+                ImGui::TextWrapped("%s", previous_update_error_.c_str());
+            updates_.draw(true);
+        }
+        ImGui::End();
+    }
+    showing_updates_ = updates_open;
+    const bool installed = engines_.poll();
+    if (installed)
+        reload();
+    if (!open)
+        return installed;
     ImGui::SetNextWindowSize({710, 470}, ImGuiCond_FirstUseEver);
     bool changed = ImGui::Begin("Engines and studios", &open) && draw();
     ImGui::End();
-    return changed;
+    return changed || installed;
 }
 bool Panel::draw() {
     bool changed = false;
@@ -110,50 +189,60 @@ bool Panel::draw() {
         ImGui::EndCombo();
     }
     const auto *product = &products[product_];
-    if (ImGui::Button("Refresh tags")) {
-        progress_ = "Reading tags from GitHub...";
-        job_ = std::async(std::launch::async, [product] {
-            auto list = catalog::tags(*product);
-            return Result{list, list.empty() ? "No published tags."
-                                             : std::to_string(list.size()) + " available tag(s)."};
-        });
+    if (product_ == 0) {
+        if (ImGui::RadioButton("Prebuilt release", prebuilt_))
+            prebuilt_ = true;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Build from source", !prebuilt_))
+            prebuilt_ = false;
     }
-    ImGui::SameLine();
-    if (ImGui::BeginCombo("Git tag", tags_.empty() ? "Select a tag" : tags_[tag_].name.c_str())) {
-        for (size_t i = 0; i < tags_.size(); ++i)
-            if (ImGui::Selectable(tags_[i].name.c_str(), tag_ == static_cast<int>(i)))
-                tag_ = static_cast<int>(i);
-        ImGui::EndCombo();
-    }
-    constexpr const char *names[]{"Release", "Debug", "ASan"};
-#ifdef _WIN32
-    if (product_ == 0)
-        for (int i = 0; i < 3; ++i) {
-            if (i)
-                ImGui::SameLine();
-            ImGui::Checkbox(names[i], &configs_[i]);
-        }
-#endif
-    ImGui::BeginDisabled(tags_.empty());
-    if (ImGui::Button("Install selected tag")) {
-        std::vector<std::string> cfg;
-        if (product_ == 0) {
-            for (int i = 0; i < 3; ++i)
-                if (configs_[i])
-                    cfg.emplace_back(names[i]);
-        } else
-            cfg.emplace_back("Release");
-        progress_ = "Starting installation...";
-        job_ = std::async(std::launch::async, [this, product, tag = tags_[tag_], cfg] {
-            auto status = install(*product, tag, cfg, [this](const std::string &s) {
-                std::lock_guard lock(mutex_);
-                progress_ = s;
+    if (product_ == 0 && prebuilt_) {
+        engines_.draw(false);
+    } else {
+        if (ImGui::Button("Refresh tags")) {
+            progress_ = "Reading tags from GitHub...";
+            job_ = std::async(std::launch::async, [product] {
+                auto list = catalog::tags(*product);
+                return Result{list, list.empty() ? "No published tags."
+                                                 : std::to_string(list.size()) + " available tag(s)."};
             });
-            return Result{{}, status};
-        });
+        }
+        ImGui::SameLine();
+        if (ImGui::BeginCombo("Git tag", tags_.empty() ? "Select a tag" : tags_[tag_].name.c_str())) {
+            for (size_t i = 0; i < tags_.size(); ++i)
+                if (ImGui::Selectable(tags_[i].name.c_str(), tag_ == static_cast<int>(i)))
+                    tag_ = static_cast<int>(i);
+            ImGui::EndCombo();
+        }
+        constexpr const char *names[]{"Release", "Debug", "ASan"};
+#ifdef _WIN32
+        if (product_ == 0)
+            for (int i = 0; i < 3; ++i) {
+                if (i)
+                    ImGui::SameLine();
+                ImGui::Checkbox(names[i], &configs_[i]);
+            }
+#endif
+        ImGui::BeginDisabled(tags_.empty());
+        if (ImGui::Button("Install selected tag")) {
+            std::vector<std::string> cfg;
+            if (product_ == 0) {
+                for (int i = 0; i < 3; ++i)
+                    if (configs_[i])
+                        cfg.emplace_back(names[i]);
+            } else
+                cfg.emplace_back("Release");
+            progress_ = "Starting installation...";
+            job_ = std::async(std::launch::async, [this, product, tag = tags_[tag_], cfg] {
+                auto status = install(*product, tag, cfg, [this](const std::string &s) {
+                    std::lock_guard lock(mutex_);
+                    progress_ = s;
+                });
+                return Result{{}, status};
+            });
+        }
+        ImGui::EndDisabled();
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
     if (ImGui::Button("Attach local bin..."))
         picker_.open(fs::current_path());
     try {
@@ -189,8 +278,7 @@ bool Panel::draw() {
         for (const auto &r : data_.value("sources", Json::array()))
             if (r.at("product") == product->id) {
                 any = true;
-                ImGui::TextWrapped("%s  (source)   %s",
-                                   r.at("label").get_ref<const std::string &>().c_str(),
+                ImGui::TextWrapped("%s  (source)   %s", r.at("label").get_ref<const std::string &>().c_str(),
                                    r.at("path").get_ref<const std::string &>().c_str());
             }
         if (!any)

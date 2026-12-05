@@ -1,7 +1,10 @@
 #include "catalog.hpp"
+#include "installation_path.hpp"
+#include "releases.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -107,9 +110,8 @@ static void check(bool ok) {
     if (!ok)
         throw std::runtime_error(SDL_GetError());
 }
-static std::string run(const Args &args, const fs::path &dir = {}, const fs::path &log = {},
-                       const std::vector<std::pair<std::string, std::string>> &env = {},
-                       bool detach = false) {
+std::string run(const Args &args, const fs::path &dir, const fs::path &log,
+                const std::vector<std::pair<std::string, std::string>> &env, bool detach) {
     Props props;
     std::vector<const char *> argv;
     for (auto &a : args)
@@ -222,7 +224,7 @@ struct Archive {
     mz_zip_archive handle{};
     ~Archive() { mz_zip_reader_end(&handle); }
 };
-static void unpack(const fs::path &zip, const fs::path &dest) {
+void unpack(const fs::path &zip, const fs::path &dest) {
     // Keep filenames in UTF-8 across both platforms, including the outer archive.
     std::ifstream file(zip, std::ios::binary | std::ios::ate);
     auto size = file.tellg();
@@ -240,16 +242,25 @@ static void unpack(const fs::path &zip, const fs::path &dest) {
     };
     if (!mz_zip_reader_init(&archive.handle, static_cast<mz_uint64>(size), 0))
         throw std::runtime_error("Invalid studio ZIP.");
+    const auto target = installation_path(dest);
+    std::uint64_t expanded = 0;
+    const auto count = mz_zip_reader_get_num_files(&archive.handle);
+    if (count > 50000) throw std::runtime_error("Archive contains too many files.");
     for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&archive.handle); ++i) {
         mz_zip_archive_file_stat st{};
         if (!mz_zip_reader_file_stat(&archive.handle, i, &st))
             throw std::runtime_error("Invalid ZIP entry.");
+        if (st.m_uncomp_size > (2ULL << 30) || (expanded += st.m_uncomp_size) > (4ULL << 30))
+            throw std::runtime_error("Archive exceeds the installation size limit.");
+        if (mz_zip_reader_get_filename(&archive.handle, i, nullptr, 0) != std::strlen(st.m_filename) + 1 ||
+            std::strchr(st.m_filename, '\\') || ((st.m_external_attr >> 16) & 0170000) == 0120000)
+            throw std::runtime_error("Unsupported archive entry.");
         auto rel = from_utf8(st.m_filename);
         if (rel.empty() || rel.has_root_path() ||
             std::find(rel.begin(), rel.end(), fs::path("..")) != rel.end() ||
             std::string(st.m_filename).find(':') != std::string::npos)
             throw std::runtime_error("Invalid studio asset path.");
-        auto path = dest / rel;
+        auto path = (target / rel).make_preferred();
         if (st.m_is_directory) {
             fs::create_directories(path);
             continue;
@@ -347,6 +358,12 @@ std::string install(const Product &p, const Tag &tag, const Args &configs, const
     }
     return "Installed and active.";
 #else
+    if (&p == &products[0] && fs::is_regular_file(source / "scripts/build_linux.sh")) {
+        progress("Building the Linux Release engine...");
+        run({"bash", "scripts/build_linux.sh", "Release"}, source, folder / "build.log");
+        activate(p, tag.name + " / Release", source / "build/linux-release/bin");
+        return "Installed and active.";
+    }
     update([&](Json &j) {
         Json row = {{"product", p.id}, {"label", tag.name}, {"path", utf8(source)}};
         auto &entries = j["sources"];
@@ -382,6 +399,7 @@ void launch(const Product &p, const fs::path &project, bool game, const std::vec
 std::optional<int> cli(int argc, char **argv) {
     if (argc < 2)
         return {};
+    if (auto result = releases::cli(argc, argv)) return result;
     const std::string cmd = argv[1];
     if (cmd == "--version") {
         std::cout << "nane Launcher " << NANE_LAUNCHER_VERSION << '\n';

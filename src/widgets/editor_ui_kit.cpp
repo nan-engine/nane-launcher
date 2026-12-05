@@ -304,7 +304,7 @@ void EditorUiKit::shutdown() noexcept {
 
 void EditorUiKit::brand_lockup() const {
     const float height = 35.0F;
-    const float width = 178.0F;
+    const float width = 124.0F;
     const ImVec2 minimum = ImGui::GetCursorScreenPos();
     ImGui::Dummy(ImVec2(width, height));
     ImDrawList& draw_list = *ImGui::GetWindowDrawList();

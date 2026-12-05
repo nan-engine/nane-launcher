@@ -149,7 +149,7 @@ private:
     std::uint32_t rendered_frames_ = 0U;
     bool resize_requested_ = false;
     catalog::Panel catalog_;
-    bool catalog_open_ = false;
+    bool catalog_open_ = false, updates_open_ = false;
     bool running_ = false;
     bool sdl_initialized_ = false;
     bool gui_initialized_ = false;

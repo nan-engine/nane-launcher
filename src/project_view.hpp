@@ -33,7 +33,7 @@ struct Card {
     ImTextureID icon{};
 };
 Action toolbar(EditorUiKit &, std::size_t count, std::array<char, 128> &search, bool &catalog,
-               bool &search_changed);
+               bool &updates_open, bool &search_changed);
 bool list_header(EditorUiKit &, FilterTab &, bool empty);
 Action card(EditorUiKit &, const Card &, bool selected, bool busy = false);
 bool details_header(EditorUiKit &, bool selected);

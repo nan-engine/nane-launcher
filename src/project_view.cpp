@@ -3,7 +3,7 @@
 
 namespace nane::launcher_view {
 Action toolbar(EditorUiKit &kit, std::size_t count, std::array<char, 128> &search_buffer_,
-               bool &catalog_open_, bool &search_changed) {
+               bool &catalog_open_, bool &updates_open, bool &search_changed) {
     Action action = Action::none;
     kit.brand_lockup();
     ImGui::SameLine(0.0F, 10.0F);
@@ -13,13 +13,16 @@ Action toolbar(EditorUiKit &kit, std::size_t count, std::array<char, 128> &searc
         catalog_open_ = true;
     }
 
+    ImGui::SameLine();
+    if (ImGui::Button("Updates...")) updates_open = true;
+
     char count_label[48U]{};
     std::snprintf(count_label, sizeof(count_label), "%zu PROJECT%s", count, count == 1 ? "" : "S");
     ImGui::SameLine(0.0F, 8.0F);
     kit.badge(count_label, EditorTone::neutral);
 
     ImGui::SameLine(0.0F, 18.0F);
-    ImGui::SetNextItemWidth(260.0F);
+    ImGui::SetNextItemWidth(205.0F);
     if (ImGui::InputTextWithHint("##SearchProjects", "Search projects...", search_buffer_.data(),
                                  search_buffer_.size())) {
         search_changed = true;

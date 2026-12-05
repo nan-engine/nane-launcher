@@ -4,15 +4,21 @@ nane Launcher manages game projects, installations of [nane](https://github.com/
 
 ## Run
 
-Extract the entire Windows x64 ZIP and open `nane_launcher.exe`. On Linux x86-64, extract the tar.gz and run `./nane-launcher`. Linux requires X11 or XWayland. Install Git to browse tags and fetch sources, and curl to download packaged studios.
+Extract the entire Windows x64 ZIP and open `nane_launcher.exe`. On Linux x86-64, extract the ZIP and run `./nane-launcher`. Linux requires X11 or XWayland. Install curl to download releases. Git is required for source installations.
 
 ## Install an engine or studio
 
-Open **Engines and studios**, choose a product and click **Refresh tags**. Choose a Git tag and click **Install selected tag**. On Windows, the engine supports Release, Debug and ASan. Each selected configuration is built from the chosen tag and registered separately. Build logs are saved alongside the source. The engine requires Visual Studio 2022 Desktop development with C++, CMake and access to the pinned dependencies.
+To install a ready-to-run engine, open **Engines and studios → Prebuilt release**, click **Refresh releases**, choose a version and click **Download and use**. The launcher verifies the platform archive against its GitHub SHA-256 digest and activates it for projects.
 
-For a studio, the launcher first looks for the Windows x64 ZIP attached to the selected GitHub Release. When a tag only contains source, Windows builds it using a local Release tools SDK. Install a Release engine or set `NaneTools_DIR` to the SDK's `cmake` directory. Linux records the downloaded source directory. The official 0.1.0 engine and studio source builds target Windows.
+For source installations select **Build from source** (engine) or choose a studio, then click **Refresh tags**. Choose a Git tag and click **Install selected tag**. On Windows, the engine supports Release, Debug and ASan. Each selected configuration is built from the chosen tag and registered separately. Build logs are saved alongside the source. The engine requires Visual Studio 2022 Desktop development with C++, CMake and access to the pinned dependencies.
+
+For a studio, the launcher first looks for the Windows x64 ZIP attached to the selected GitHub Release. When a tag only contains source, Windows builds it using a local Release tools SDK. Install a Release engine or set `NaneTools_DIR` to the SDK's `cmake` directory. Linux records the downloaded source directory. Engine tags from 0.1.1 support the native Linux Release build.
 
 **Attach local bin** registers an existing build. Choose **Use version** to switch the active installation. Native Linux executables run directly. Windows executables require Wine on Linux.
+
+## Update the launcher
+
+Starting with 0.1.2, click **Updates...** to see newer stable releases for this platform. Select the version and click **Install and restart**. The launcher downloads the ZIP, checks its SHA-256 and executable version, then closes. Its native updater replaces the installed files and starts the selected version. Keep the extracted launcher in a writable directory. Project settings and the installation catalog live in the separate data directory. Checking and installing updates are both manual.
 
 ## Projects and settings
 
@@ -23,6 +29,10 @@ Windows stores the catalog and project registry in `%LOCALAPPDATA%\nane\launcher
 The catalog is also available from the command line.
 
 ```text
+--launcher-updates
+--launcher-update <newer-version>
+--engine-releases
+--engine-install 0.1.1
 --catalog-tags nane
 --catalog-install nane 0.1.0 Release Debug
 --catalog-attach nane-character <bin-directory>

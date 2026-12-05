@@ -1169,7 +1169,7 @@ void LauncherApplication::build_ui() {
             launcher_view::footer(ui_kit_, status_message_, status_tone_, path_to_utf8_str(registry_file_path_));
         });
 
-    if (catalog_.window(catalog_open_)) select_engine();
+    if (catalog_.window(catalog_open_, updates_open_)) select_engine();
     build_create_project_modal();
     build_add_existing_modal();
     build_remove_confirm_modal();
@@ -1180,7 +1180,7 @@ void LauncherApplication::build_ui() {
 void LauncherApplication::build_header_bar() {
     using enum launcher_view::Action;
     bool changed = false;
-    const auto action = launcher_view::toolbar(ui_kit_, items_.size(), search_buffer_, catalog_open_, changed);
+    const auto action = launcher_view::toolbar(ui_kit_, items_.size(), search_buffer_, catalog_open_, updates_open_, changed);
     if (changed) search_lower_ = ascii_lowercase(search_buffer_.data());
     switch (action) {
     case create:

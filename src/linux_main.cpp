@@ -390,7 +390,7 @@ struct Projects {
             break;
         }
     }
-    void draw(EditorUiKit &kit, bool &show_catalog) {
+    void draw(EditorUiKit &kit, bool &show_catalog, bool &updates_open) {
         retired_icons.clear();
         view::Action action = view::Action::none;
         const Item *target = nullptr;
@@ -398,7 +398,7 @@ struct Projects {
             false,
             [&] {
                 bool changed = false;
-                pending = view::toolbar(kit, items.size(), search, show_catalog, changed);
+                pending = view::toolbar(kit, items.size(), search, show_catalog, updates_open, changed);
                 if (changed)
                     query = lower(search.data());
                 if (pending == view::Action::refresh) {
@@ -507,6 +507,7 @@ void encode_vertex_colors(ImDrawData &data) {
         }
 }
 int gui(bool smoke, const std::string &screenshot, bool show_catalog) {
+    bool updates_open = false;
     if (!SDL_Init(SDL_INIT_VIDEO))
         throw std::runtime_error(SDL_GetError());
     struct Quit {
@@ -561,8 +562,8 @@ int gui(bool smoke, const std::string &screenshot, bool show_catalog) {
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
-        projects.draw(kit, show_catalog);
-        panel.window(show_catalog);
+        projects.draw(kit, show_catalog, updates_open);
+        panel.window(show_catalog, updates_open);
         ImGui::Render();
         encode_vertex_colors(*ImGui::GetDrawData());
         SDL_SetRenderDrawColor(renderer.get(), 25, 29, 35, 255);
