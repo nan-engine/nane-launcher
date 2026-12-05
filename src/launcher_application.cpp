@@ -139,7 +139,7 @@ void print_pm_usage() {
         << "GUI Options:\n"
         << "  --width N               Initial window width (default: 1380)\n"
         << "  --height N              Initial window height (default: 840)\n"
-        << "  --present MODE          auto | immediate | mailbox | fifo\n"
+        << "  --present MODE          Launcher always uses FIFO (legacy mode names accepted)\n"
         << "  --validation            Enable VK_LAYER_KHRONOS_validation\n"
         << "  --no-validation         Disable validation layer\n"
         << "  --smoke-frames N        Render N UI frames and exit cleanly\n\n"
@@ -411,13 +411,7 @@ bool LauncherApplication::parse_cli(
             if (!require_value(val)) {
                 return false;
             }
-            if (val == "auto" || val == "immediate") {
-                out.preferred_present_mode = PresentPreference::immediate;
-            } else if (val == "mailbox") {
-                out.preferred_present_mode = PresentPreference::mailbox;
-            } else if (val == "fifo") {
-                out.preferred_present_mode = PresentPreference::fifo;
-            } else {
+            if (val != "auto" && val != "immediate" && val != "mailbox" && val != "fifo") {
                 error = "Unknown --present mode: " + std::string(val);
                 return false;
             }
@@ -807,7 +801,7 @@ void LauncherApplication::initialize_gui(
     apply_window_builtin_icon(
         window_.get(), BuiltinIconKind::project_manager);
 
-    surface_.initialize(window_.get(), options.validation, options.preferred_present_mode);
+    surface_.initialize(window_.get(), options.validation, PresentPreference::fifo);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -863,10 +857,15 @@ void LauncherApplication::handle_swapchain_resize() {
 }
 
 void LauncherApplication::main_loop() {
+    constexpr Uint64 frame_interval = SDL_NS_PER_SECOND / 60;
+    Uint64 next_frame = 0;
+    Uint64 interactive_until = 0;
     while (running_) {
+        bool received_event = false;
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
             process_event(event);
+            received_event = true;
         }
         if (!running_) {
             break;
@@ -875,14 +874,31 @@ void LauncherApplication::main_loop() {
         int pixel_width = 0;
         int pixel_height = 0;
         SDL_GetWindowSizeInPixels(window_.get(), &pixel_width, &pixel_height);
-        if (pixel_width <= 0 || pixel_height <= 0) {
-            SDL_WaitEventTimeout(nullptr, 50);
+        if (pixel_width <= 0 || pixel_height <= 0 ||
+            (SDL_GetWindowFlags(window_.get()) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))) {
+            SDL_WaitEvent(nullptr);
             continue;
         }
+        const Uint64 now = SDL_GetTicksNS();
+        if (received_event) interactive_until = now + SDL_MS_TO_NS(750);
+        if (now < next_frame) {
+            SDL_DelayNS(next_frame - now);
+            continue;
+        }
+        next_frame = now + frame_interval;
         if (resize_requested_) {
             handle_swapchain_resize();
         }
+        const bool had_job = shipping_in_progress_ || catalog_.busy();
         draw_frame();
+        const bool has_job = shipping_in_progress_ || catalog_.busy();
+        if (had_job && !has_job) interactive_until = now + SDL_MS_TO_NS(750);
+        if (running_ && now >= interactive_until && !resize_requested_ &&
+            options_.smoke_frames == 0 && !ImGui::IsAnyItemActive()) {
+            // A static window needs no frames. Workers publish results outside the SDL event queue.
+            if (has_job) SDL_WaitEventTimeout(nullptr, 250);
+            else SDL_WaitEvent(nullptr);
+        }
     }
 }
 

@@ -6,6 +6,8 @@ nane Launcher manages game projects, installations of [nane](https://github.com/
 
 Extract the entire Windows x64 ZIP and open `nane_launcher.exe`. On Linux x86-64, extract the ZIP and run `./nane-launcher`. Linux requires X11 or XWayland. Install curl to download releases. Git is required for source installations.
 
+On Windows the launcher uses FIFO presentation, redraws at up to 60 FPS during interaction and waits for events when idle. An active installation or shipping job also wakes it for progress updates.
+
 ## Install an engine or studio
 
 To install a ready-to-run engine, open **Engines and studios → Prebuilt release**, click **Refresh releases**, choose a version and click **Download and use**. The launcher verifies the platform archive against its GitHub SHA-256 digest and activates it for projects.

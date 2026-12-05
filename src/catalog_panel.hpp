@@ -49,6 +49,7 @@ class Panel {
 
   public:
     Panel();
+    bool busy() const { return engines_.busy() || updates_.busy() || job_.valid(); }
     bool window(bool& open, bool& updates_open); // Returns true when the active installation changes.
 };
 } // namespace catalog

@@ -49,7 +49,6 @@ struct LauncherCliOptions {
     std::uint32_t width = 1380U;
     std::uint32_t height = 840U;
     bool validation = NANE_VALIDATION_DEFAULT != 0;
-    PresentPreference preferred_present_mode = PresentPreference::immediate;
     std::uint32_t smoke_frames = 0U;
 };
 
