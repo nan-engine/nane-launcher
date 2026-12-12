@@ -85,7 +85,7 @@ def exercise(root):
     repo(root, "other", [dep("loop")])
     repo(root, "unsupported", engine="0.9.0")
     repo(root, "dependent", [dep("unsupported")])
-    assert "hello" in run("list")["registry"]
+    assert {"hello", "jolt", "weather", "rain", "snow", "clouds", "storm", "landscape", "vegetation", "scatter"} <= run("list")["registry"].keys()
     assert run("versions", "--url", BASE + "shared")["versions"] == ["v1.10.0", "v1.9.0", "v1.0.0"]
     run("add", "--url", "file:///tmp/repo", fail="HTTPS")
     run("add", "--url", BASE + "loop", fail="cycle")
@@ -101,6 +101,15 @@ def exercise(root):
     host.write_text('{"version":"0.1.5","abi":1}')
     assert run("build", "--id", "parent", "--trust")["packages"]["parent"]["built"]
     assert run("enable", "--id", "parent", "--trust")["active"] == ["shared", "parent"]
+    offline = root / "offline"
+    offline.mkdir()
+    (offline / "project.naneproject.json").write_bytes((project / "project.naneproject.json").read_bytes())
+    imported = json.loads(command(APP, "--plugins", offline, "import", "--directory", project))
+    assert not imported["active"] and all(p["built"] and not p["source"] for p in imported["packages"].values())
+    enabled = json.loads(command(APP, "--plugins", offline, "enable", "--id", "parent", "--trust"))
+    assert enabled["active"] == ["shared", "parent"]
+    next((offline / ".nane/plugins/bin").glob("*.dll")).write_bytes(b"corrupt")
+    run("import", "--directory", offline, fail="checksum mismatch")
     run("disable", "--id", "shared", fail="required")
     assert run("disable", "--id", "parent")["active"] == []
     assert not run("pull", "--id", "parent")["changed"]

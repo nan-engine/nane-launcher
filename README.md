@@ -42,7 +42,13 @@ The catalog is also available from the command line.
 
 ## Project plugins on Windows
 
-Use Nane 0.1.6 or later. Select a project, click **Plugins...** and choose **+ Add plugin**. Pick [Hello](https://github.com/nan-engine/nane-plugin-hello)
+For prebuilt plugins, select Nane 0.1.8 or later and extract a [plugin ZIP](https://github.com/nan-engine/nane-plugins)
+to a separate folder. In **Plugins → + Add plugin → Prebuilt DLLs**, enter the directory containing
+`nane.plugins.json` and `.nane`. Click **Import package**. Check the source of native DLLs before
+enabling them. Dependencies activate automatically. Restart the project to use the new selection.
+See the [SDK guide](https://github.com/nan-engine/nane/blob/main/docs/PROJECT_PLUGINS.md) for migration.
+
+To install from source, use Nane 0.1.6 or later. Select a project, click **Plugins...** and choose **+ Add plugin**. Pick [Hello](https://github.com/nan-engine/nane-plugin-hello)
 or paste an HTTPS Git URL. **Find versions** lists stable tags. An empty version selects the newest one.
 Use **Build**, then **Enable**, then launch the project. Review the source URLs and commits before
 trusting native builds and DLLs. The editor exposes the same panel in **File → Project plugins...**.
@@ -56,10 +62,12 @@ an old bundle outside Launcher.
 The built-in catalog is [resources/plugins.json](resources/plugins.json). Add a key for each manifest ID
 with `name` and `url`. Launcher copies this catalog to its data directory for the editor.
 Projects store their graph in `nane.plugins.json`. Restore sources after cloning, then rebuild.
-The plugin workflow needs a plugin-enabled engine, Git, CMake and Visual Studio 2022 C++.
+The source workflow needs a plugin-enabled engine, Git, CMake and Visual Studio 2022 C++.
 
 ```bat
 nane_launcher.exe --plugins DIR list
+nane_launcher.exe --plugins DIR import --directory EXTRACTED_FOLDER --id rain
+nane_launcher.exe --plugins DIR enable --id rain --trust
 nane_launcher.exe --plugins DIR versions --id hello
 nane_launcher.exe --plugins DIR add --id hello --version v1.1.0
 nane_launcher.exe --plugins DIR build --id hello --trust

@@ -76,10 +76,10 @@ std::optional<int> plugin_commands(int argc, char** argv, const std::filesystem:
         const std::string_view key = argv[i];
         if (key == "--trust")
             request["trust"] = true;
-        else if ((key == "--url" || key == "--version" || key == "--id") && i + 1 < argc)
+        else if ((key == "--url" || key == "--version" || key == "--id" || key == "--directory") && i + 1 < argc)
             request[std::string(key.substr(2))] = argv[++i];
         else
-            throw std::invalid_argument("Expected --id ID, --url URL, --version VERSION or --trust");
+            throw std::invalid_argument("Expected --directory PATH, --id ID, --url URL, --version VERSION or --trust");
     }
     std::cout << plugins::manage(ctx, request).dump(2) << '\n';
     return 0;

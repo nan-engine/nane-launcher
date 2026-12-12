@@ -146,7 +146,7 @@ void print_pm_usage() {
         << "  --smoke-frames N        Render N UI frames and exit cleanly\n\n"
         << "Registry & Headless CLI Commands:\n"
         << "  --registry PATH         Override project_registry.json in the launcher catalog\n"
-        << "  --plugins DIR ACTION    Manage project plugins (--id, --url, --version, --trust)\n"
+        << "  --plugins DIR ACTION    Manage project plugins (--id, --url, --directory, --version, --trust)\n"
         << "  --plugins-mcp DIR       Serve project.plugins over MCP stdio\n"
         << "  --list                  Print JSON list of registered projects\n"
         << "  --create NAME           Create a new project and register it\n"

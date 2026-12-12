@@ -2,5 +2,41 @@
   "hello": {
     "name": "Hello",
     "url": "https://github.com/nan-engine/nane-plugin-hello"
+  },
+  "jolt": {
+    "name": "Jolt Physics",
+    "url": "https://github.com/nan-engine/nane-plugin-jolt"
+  },
+  "weather": {
+    "name": "Weather",
+    "url": "https://github.com/nan-engine/nane-plugin-weather"
+  },
+  "clouds": {
+    "name": "Weather / Clouds",
+    "url": "https://github.com/nan-engine/nane-plugin-clouds"
+  },
+  "rain": {
+    "name": "Weather / Rain",
+    "url": "https://github.com/nan-engine/nane-plugin-rain"
+  },
+  "snow": {
+    "name": "Weather / Snow",
+    "url": "https://github.com/nan-engine/nane-plugin-snow"
+  },
+  "vegetation": {
+    "name": "Vegetation",
+    "url": "https://github.com/nan-engine/nane-plugin-vegetation"
+  },
+  "scatter": {
+    "name": "Vegetation / Scatter",
+    "url": "https://github.com/nan-engine/nane-plugin-scatter"
+  },
+  "landscape": {
+    "name": "Landscape",
+    "url": "https://github.com/nan-engine/nane-plugin-landscape"
+  },
+  "storm": {
+    "name": "Weather / Thunderstorm",
+    "url": "https://github.com/nan-engine/nane-plugin-storm"
   }
 }
