@@ -2,6 +2,7 @@
 
 #include "gui_window.hpp"
 #include "catalog_panel.hpp"
+#include "plugin_panel.hpp"
 #include "project_view.hpp"
 #include "icon_system.hpp"
 #include "project_system.hpp"
@@ -148,6 +149,7 @@ private:
     std::uint32_t rendered_frames_ = 0U;
     bool resize_requested_ = false;
     catalog::Panel catalog_;
+    plugins::Panel plugins_;
     bool catalog_open_ = false, updates_open_ = false;
     bool running_ = false;
     bool sdl_initialized_ = false;

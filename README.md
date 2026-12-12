@@ -40,9 +40,40 @@ The catalog is also available from the command line.
 --catalog-attach nane-character <bin-directory>
 ```
 
+## Project plugins on Windows
+
+Use Nane 0.1.6 or later. Select a project, click **Plugins...** and choose **+ Add plugin**. Pick [Hello](https://github.com/nan-engine/nane-plugin-hello)
+or paste an HTTPS Git URL. **Find versions** lists stable tags. An empty version selects the newest one.
+Use **Build**, then **Enable**, then launch the project. Review the source URLs and commits before
+trusting native builds and DLLs. The editor exposes the same panel in **File → Project plugins...**.
+
+**Pull** refreshes a tracked branch or checks the pinned tag. Use **Update to latest** or enter a version
+to switch tags. **Rebuild** cleans first. **Disable** keeps the package installed. **Remove** drops unused
+dependencies. Resolve failures leave the previous lock intact. With active plugins, Play uses the selected
+engine to avoid running an older bundled executable. Update the project's standalone engine before launching
+an old bundle outside Launcher.
+
+The built-in catalog is [resources/plugins.json](resources/plugins.json). Add a key for each manifest ID
+with `name` and `url`. Launcher copies this catalog to its data directory for the editor.
+Projects store their graph in `nane.plugins.json`. Restore sources after cloning, then rebuild.
+The plugin workflow needs a plugin-enabled engine, Git, CMake and Visual Studio 2022 C++.
+
+```bat
+nane_launcher.exe --plugins DIR list
+nane_launcher.exe --plugins DIR versions --id hello
+nane_launcher.exe --plugins DIR add --id hello --version v1.1.0
+nane_launcher.exe --plugins DIR build --id hello --trust
+nane_launcher.exe --plugins DIR enable --id hello --trust
+nane_launcher.exe --plugins DIR update --id hello
+nane_launcher.exe --plugins-mcp DIR
+```
+
+The MCP stdio server exposes `project.plugins` scoped to DIR. Use `tools/list` for the action schema.
+The editor exposes this tool when started with `--project DIR --mcp-stdio`.
+
 ## Build and package
 
-On Windows, set `NaneTools_DIR` to the `cmake` directory of the Release [tools SDK](https://github.com/nan-engine/nane/blob/main/docs/ENGINE_MODULES.md). Run:
+On Windows, use a tools SDK containing `include/plugin_panel.hpp` and set `NaneTools_DIR` to the `cmake` directory of the Release [tools SDK](https://github.com/nan-engine/nane/blob/main/docs/ENGINE_MODULES.md). Run:
 
 ```bat
 scripts\build_windows.cmd

@@ -15,7 +15,7 @@ int main(int argc, char **argv) {
         }
         std::cout << std::ifstream(std::getenv("NANE_TEST_API")).rdbuf();
     } else if (argc == 2 && std::string_view(argv[1]) == "--version") {
-        std::cout << "nane Launcher 0.1.3\n";
+        std::cout << "nane Launcher " FIXTURE_VERSION "\n";
     } else {
         std::ofstream(std::getenv("NANE_TEST_RESTARTED")) << "started\n";
     }

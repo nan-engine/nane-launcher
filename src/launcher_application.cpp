@@ -1,4 +1,5 @@
 #include "launcher_application.hpp"
+#include "plugin_commands.hpp"
 
 #include "fatal.hpp"
 #include "runtime_assets.hpp"
@@ -145,6 +146,8 @@ void print_pm_usage() {
         << "  --smoke-frames N        Render N UI frames and exit cleanly\n\n"
         << "Registry & Headless CLI Commands:\n"
         << "  --registry PATH         Override project_registry.json in the launcher catalog\n"
+        << "  --plugins DIR ACTION    Manage project plugins (--id, --url, --version, --trust)\n"
+        << "  --plugins-mcp DIR       Serve project.plugins over MCP stdio\n"
         << "  --list                  Print JSON list of registered projects\n"
         << "  --create NAME           Create a new project and register it\n"
         << "    --location DIR        Parent folder (default: projects beside the engine directory)\n"
@@ -452,6 +455,9 @@ bool LauncherApplication::parse_cli(
 }
 
 int LauncherApplication::run(const int argc, char** const argv) {
+    std::filesystem::create_directories(launcher_home());
+    publish_plugin_registry();
+    if (const auto result = plugin_commands(argc, argv, active_bin("nane"))) return *result;
     std::string cli_error;
     if (!parse_cli(argc, argv, options_, cli_error)) {
         std::cerr << "Error: " << cli_error << "\n\n";
@@ -464,7 +470,6 @@ int LauncherApplication::run(const int argc, char** const argv) {
     }
 
     select_engine();
-    std::filesystem::create_directories(launcher_home());
     registry_file_path_ = options_.registry_path.empty() && environment_path(L"NANE_PROJECT_REGISTRY").empty()
         ? launcher_home() / "project_registry.json" : default_project_registry_path(options_.registry_path);
 
@@ -889,9 +894,9 @@ void LauncherApplication::main_loop() {
         if (resize_requested_) {
             handle_swapchain_resize();
         }
-        const bool had_job = shipping_in_progress_ || catalog_.busy();
+        const bool had_job = shipping_in_progress_ || catalog_.busy() || plugins_.busy();
         draw_frame();
-        const bool has_job = shipping_in_progress_ || catalog_.busy();
+        const bool has_job = shipping_in_progress_ || catalog_.busy() || plugins_.busy();
         if (had_job && !has_job) interactive_until = now + SDL_MS_TO_NS(750);
         if (running_ && now >= interactive_until && !resize_requested_ &&
             options_.smoke_frames == 0 && !ImGui::IsAnyItemActive()) {
@@ -987,6 +992,7 @@ void LauncherApplication::draw_frame() {
 }
 
 void LauncherApplication::shutdown() noexcept {
+    plugins_.shutdown();
     running_ = false;
     if (shipping_worker_.joinable()) {
         shipping_worker_.request_stop();
@@ -1179,6 +1185,7 @@ void LauncherApplication::sync_inspector_from_selection() {
 
 void LauncherApplication::build_ui() {
     poll_shipping_result();
+    plugins_.poll();
     launcher_view::window(shipping_in_progress_,
         [&] { build_header_bar(); }, [&] { build_project_list_panel(); },
         [&] { build_inspector_panel(); }, [&] {
@@ -1186,6 +1193,7 @@ void LauncherApplication::build_ui() {
         });
 
     if (catalog_.window(catalog_open_, updates_open_)) select_engine();
+    plugins_.draw();
     build_create_project_modal();
     build_add_existing_modal();
     build_remove_confirm_modal();
@@ -1343,6 +1351,11 @@ void LauncherApplication::build_inspector_panel() {
     }
 
     if (is_ready) {
+        if (ui_kit_.action_button("ProjectPlugins", EditorIcon::cube, "Plugins...",
+                EditorButtonStyle::secondary, !plugins_.busy(), false, ImVec2(-1.f, 0.f))) {
+            plugins_.open({selected.entry.project_directory, active_bin("nane")});
+        }
+        ImGui::Spacing();
         if (launcher_view::manifest_settings(ui_kit_, edit_name_buffer_, edit_description_buffer_,
                 edit_startup_scene_, selected.inspection.scene_relative_paths)) {
             ProjectManifest updated = selected.inspection.manifest;
@@ -2094,6 +2107,16 @@ void LauncherApplication::launch_project_in_editor(
         return;
     }
 
+    try {
+        const auto packages = plugins::read_lock(item.entry.project_directory);
+        const auto enabled = plugins::active(packages);
+        if (!enabled.empty())
+            plugins::check_engine(packages, enabled, plugins::host_version(editor_exe->parent_path()));
+    } catch (const std::exception& error) {
+        status_message_ = std::string("Check Plugins: ") + error.what();
+        status_tone_ = EditorTone::danger;
+        return;
+    }
     std::vector<std::string> args;
     args.emplace_back("--project");
     args.push_back(item.directory_utf8);
@@ -2132,8 +2155,22 @@ void LauncherApplication::launch_project_in_runtime(
         return;
     }
 
+    // Old bundled runtimes may predate the plugin ABI. Use the selected
+    // installation for projects with active plugins, just like the editor.
+    bool use_active_engine = false;
+    try {
+        const auto packages = plugins::read_lock(project_dir);
+        const auto enabled = plugins::active(packages);
+        use_active_engine = !enabled.empty();
+        if (use_active_engine)
+            plugins::check_engine(packages, enabled, plugins::host_version(active_bin("nane")));
+    } catch (const std::exception& error) {
+        status_message_ = std::string("Check Plugins: ") + error.what();
+        status_tone_ = EditorTone::danger;
+        return;
+    }
     ProjectInspection current_insp = items_[item_index].inspection;
-    if (!current_insp.runtime_bundled) {
+    if (!current_insp.runtime_bundled && !use_active_engine) {
         BundleProjectRuntimeResult bundle_res{};
         std::string bundle_err;
         if (bundle_project_runtime(project_dir, bundle_res, bundle_err)) {
@@ -2155,7 +2192,7 @@ void LauncherApplication::launch_project_in_runtime(
 
     std::filesystem::path launch_exe{};
     std::vector<std::string> args;
-    if (current_insp.runtime_bundled) {
+    if (current_insp.runtime_bundled && !use_active_engine) {
         launch_exe = current_insp.executable_path;
     } else {
         const auto runtime_exe =
