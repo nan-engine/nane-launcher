@@ -84,6 +84,8 @@ private:
         std::string directory_utf8{};
         std::string search_haystack_lower{};
         RenderPreview icon_preview{};
+        RenderPreview cover{};
+        float cover_aspect = 1.0F;
     };
 
     static launcher_view::Card card_data(const CachedProjectItem& item);
@@ -158,6 +160,7 @@ private:
     EditorUiKit ui_kit_{};
 
     // Cached UI state (fixed-size buffers; zero steady-state allocations).
+    bool grid_view_ = false;
     FilterTab filter_tab_ = FilterTab::all;
     std::array<char, 128U> search_buffer_{};
     std::string search_lower_{};

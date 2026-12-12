@@ -1,10 +1,11 @@
 #pragma once
-#include "widgets/editor_ui_kit.hpp"
+#include <nane/ui_kit.hpp>
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <string>
 #include <vector>
+#include <type_traits>
 
 namespace nane::launcher_view {
 enum class FilterTab { all, pinned, ready, missing };
@@ -31,11 +32,13 @@ struct Card {
     std::size_t scenes;
     bool ready, pinned, bundled, cpp, built_module, has_directory;
     ImTextureID icon{};
+    ImTextureID cover{};
+    float aspect = 1.0F;
 };
 Action toolbar(EditorUiKit &, std::size_t count, std::array<char, 128> &search, bool &catalog,
                bool &updates_open, bool &search_changed);
 bool list_header(EditorUiKit &, FilterTab &, bool empty);
-Action card(EditorUiKit &, const Card &, bool selected, bool busy = false);
+Action card(EditorUiKit &, const Card &, bool selected, bool busy = false, float tile_width = 0);
 bool details_header(EditorUiKit &, bool selected);
 void overview(EditorUiKit &, const Card &, const char *last_opened = "");
 bool manifest_settings(EditorUiKit &, std::array<char, 129> &name, std::array<char, 1025> &description,
@@ -47,8 +50,8 @@ Action studios(EditorUiKit &);
 Action launch_buttons(EditorUiKit &, bool ready, bool has_directory);
 void footer(EditorUiKit &, const std::string &status, EditorTone, const std::string &registry);
 
-template <class Header, class Projects, class Inspector, class Footer>
-void window(bool busy, Header header, Projects projects, Inspector inspector, Footer footer) {
+template <class Header, class Projects, class Inspector, class Footer, class Sidebar = std::nullptr_t>
+void window(bool busy, Header header, Projects projects, Inspector inspector, Footer footer, Sidebar sidebar = nullptr) {
     const ImGuiViewport *const viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -63,14 +66,21 @@ void window(bool busy, Header header, Projects projects, Inspector inspector, Fo
 
     if (host_open) {
         ImGui::BeginDisabled(busy);
+        if constexpr (!std::is_same_v<Sidebar, std::nullptr_t>) {
+            const float nav_width = viewport->WorkSize.x > 1150 ? 210.0F : 184.0F;
+            if (ImGui::BeginChild("##Navigation", {nav_width, 0}, ImGuiChildFlags_Borders)) sidebar();
+            ImGui::EndChild();
+            ImGui::SameLine(0, 18);
+            ImGui::BeginGroup();
+        }
         header();
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
         const float available_width = ImGui::GetContentRegionAvail().x;
-        const float available_height = ImGui::GetContentRegionAvail().y - 26.0F;
-        const float inspector_width = (std::clamp)(available_width * 0.34F, 340.0F, 480.0F);
+        const float available_height = ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing() - 12.0F;
+        const float inspector_width = (std::clamp)(available_width * 0.52F, 334.0F, 760.0F);
         const float list_width = (std::max)(280.0F, available_width - inspector_width - 12.0F);
 
         if (ImGui::BeginChild("##ProjectListPane", ImVec2(list_width, (std::max)(120.0F, available_height)),
@@ -91,6 +101,7 @@ void window(bool busy, Header header, Projects projects, Inspector inspector, Fo
         ImGui::EndDisabled();
         ImGui::Spacing();
         footer();
+        if constexpr (!std::is_same_v<Sidebar, std::nullptr_t>) ImGui::EndGroup();
     }
     ImGui::End();
 }

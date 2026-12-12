@@ -5,80 +5,50 @@ namespace nane::launcher_view {
 Action toolbar(EditorUiKit &kit, std::size_t count, std::array<char, 128> &search_buffer_,
                bool &catalog_open_, bool &updates_open, bool &search_changed) {
     Action action = Action::none;
-    kit.brand_lockup();
-    ImGui::SameLine(0.0F, 10.0F);
-    kit.badge("nane Launcher", EditorTone::primary);
+#ifdef _WIN32
+    (void)catalog_open_;
+    (void)updates_open;
+    ImGui::PushFont(nullptr, 23.0F);
+    ImGui::TextUnformatted("Projects");
+    ImGui::PopFont();
+#else
+    kit.brand_lockup("Launcher");
     ImGui::SameLine();
-    if (ImGui::Button("Engines and studios...")) {
-        catalog_open_ = true;
-    }
-
+    if (ImGui::Button("Engines and studios...")) catalog_open_ = true;
     ImGui::SameLine();
     if (ImGui::Button("Updates...")) updates_open = true;
-
-    char count_label[48U]{};
-    std::snprintf(count_label, sizeof(count_label), "%zu PROJECT%s", count, count == 1 ? "" : "S");
-    ImGui::SameLine(0.0F, 8.0F);
+#endif
+    char count_label[32]{};
+    std::snprintf(count_label, sizeof(count_label), "%zu", count);
+    ImGui::SameLine();
     kit.badge(count_label, EditorTone::neutral);
-
-    ImGui::SameLine(0.0F, 18.0F);
-    ImGui::SetNextItemWidth(205.0F);
-    if (ImGui::InputTextWithHint("##SearchProjects", "Search projects...", search_buffer_.data(),
-                                 search_buffer_.size())) {
-        search_changed = true;
-    }
-
-    if (ImGui::GetWindowWidth() >= 1320.0F)
-        ImGui::SameLine(0.0F, 14.0F);
-    if (kit.action_button("NewProjectBtn", EditorIcon::add, "New Project", EditorButtonStyle::primary)) {
+#ifdef _WIN32
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const float gap = right - ImGui::GetItemRectMax().x - 284.0F -
+        ImGui::CalcTextSize("Add existingNew project").x;
+    if (gap > 8) ImGui::SameLine(0, gap);
+#endif
+    ImGui::SetNextItemWidth(176.0F);
+    search_changed = ImGui::InputTextWithHint("##SearchProjects", "Search projects", search_buffer_.data(),
+                                              search_buffer_.size());
+    ImGui::SameLine();
+    if (kit.action_button("AddExistingBtn", EditorIcon::folder, "Add existing")) action = Action::add;
+    ImGui::SameLine();
+    if (kit.action_button("NewProjectBtn", EditorIcon::add, "New project", EditorButtonStyle::primary))
         action = Action::create;
-    }
-
-    ImGui::SameLine(0.0F, 8.0F);
-    if (kit.action_button("AddExistingBtn", EditorIcon::folder, "Add Existing...")) {
-        action = Action::add;
-    }
-
-    ImGui::SameLine(0.0F, 8.0F);
-    if (kit.action_button("ScanFolderBtn", EditorIcon::search, "Scan Folder...")) {
-        action = Action::scan;
-    }
-
-    ImGui::SameLine(0.0F, 8.0F);
-    if (kit.icon_button("RefreshProjectsBtn", EditorIcon::refresh,
-                        "Reload project registry and inspect disk state", EditorButtonStyle::secondary)) {
-        action = Action::refresh;
-    }
+#ifndef _WIN32
+    if (kit.action_button("ScanFolderBtn", EditorIcon::search, "Scan folder")) action = Action::scan;
+    ImGui::SameLine();
+    if (kit.icon_button("RefreshProjectsBtn", EditorIcon::refresh, "Reload projects")) action = Action::refresh;
+#endif
     return action;
 }
 
 bool list_header(EditorUiKit &kit, FilterTab &filter_tab_, bool empty) {
-    kit.panel_header(EditorIcon::folder, "Registered Projects",
-                     "Double-click any ready project to open it in nane Editor");
-
-    if (kit.action_button("TabAll", EditorIcon::folder, "All", EditorButtonStyle::quiet, true,
-                          filter_tab_ == FilterTab::all)) {
-        filter_tab_ = FilterTab::all;
-    }
-    ImGui::SameLine(0.0F, 6.0F);
-    if (kit.action_button("TabPinned", EditorIcon::eye, "Pinned", EditorButtonStyle::quiet, true,
-                          filter_tab_ == FilterTab::pinned)) {
-        filter_tab_ = FilterTab::pinned;
-    }
-    ImGui::SameLine(0.0F, 6.0F);
-    if (kit.action_button("TabReady", EditorIcon::play, "Ready", EditorButtonStyle::quiet, true,
-                          filter_tab_ == FilterTab::ready)) {
-        filter_tab_ = FilterTab::ready;
-    }
-    ImGui::SameLine(0.0F, 6.0F);
-    if (kit.action_button("TabMissing", EditorIcon::revert, "Missing", EditorButtonStyle::quiet, true,
-                          filter_tab_ == FilterTab::missing)) {
-        filter_tab_ = FilterTab::missing;
-    }
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
+    static constexpr const char* filters[] = {"All projects", "Pinned", "Ready", "Missing"};
+    int filter = static_cast<int>(filter_tab_);
+    ImGui::SetNextItemWidth(145.0F);
+    if (ImGui::Combo("##Filter", &filter, filters, 4)) filter_tab_ = static_cast<FilterTab>(filter);
 
     if (empty) {
         kit.empty_state(EditorIcon::cube, "No projects registered yet",
@@ -88,114 +58,101 @@ bool list_header(EditorUiKit &kit, FilterTab &filter_tab_, bool empty) {
     return true;
 }
 
-Action card(EditorUiKit &kit, const Card &c, bool is_selected, bool busy) {
-    Action action = Action::none;
-    const ImVec4 card_bg =
-        is_selected ? ImVec4(0.019F, 0.032F, 0.052F, 1.0F) : ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
-    const ImVec4 border_col =
-        is_selected ? EditorUiKit::color(EditorTone::primary) : EditorUiKit::border_color();
+namespace {
+void cover(const Card& card, ImVec2 origin, ImVec2 size) {
+    ImDrawList& draw = *ImGui::GetWindowDrawList();
+    const ImVec2 end(origin.x + size.x, origin.y + size.y);
+    if (card.cover != ImTextureID{}) {
+        const float aspect = size.x / size.y;
+        const float u = 0.5F * (std::min)(1.0F, aspect / card.aspect);
+        const float v = 0.5F * (std::min)(1.0F, card.aspect / aspect);
+        draw.AddImageRounded(card.cover, origin, end, {0.5F-u, 0.5F-v}, {0.5F+u, 0.5F+v}, IM_COL32_WHITE, 6);
+        return;
+    }
+    // A deterministic folded landscape keeps unillustrated projects distinguishable.
+    unsigned seed = 0;
+    for (const char* ch = card.name; *ch; ++ch) seed = seed * 31U + static_cast<unsigned char>(*ch);
+    constexpr EditorTone accents[] = {EditorTone::primary, EditorTone::info, EditorTone::purple, EditorTone::warning};
+    ImVec4 tint = EditorUiKit::color(accents[seed % 4]);
+    const auto shade = [&](float weight) {
+        const ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
+        return ImGui::GetColorU32(ImVec4(bg.x + tint.x * weight, bg.y + tint.y * weight,
+                                        bg.z + tint.z * weight, 1.0F));
+    };
+    const auto at = [&](float x, float y){return ImVec2(origin.x + size.x*x, origin.y + size.y*y);};
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, card_bg);
-    ImGui::PushStyleColor(ImGuiCol_Border, border_col);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0F);
-
-    if (ImGui::BeginChild("##ProjectCard", ImVec2(0.0F, 0.0F), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
-        const ImVec2 card_min = ImGui::GetWindowPos();
-        const ImVec2 card_size = ImGui::GetWindowSize();
-        const ImVec2 card_max(card_min.x + card_size.x, card_min.y + card_size.y);
-
-        if (c.icon != ImTextureID{}) {
-            ImGui::Image(c.icon, ImVec2(36.0F, 36.0F), ImVec2(0.0F, 0.0F), ImVec2(1.0F, 1.0F));
-        } else {
-            ImGui::Dummy(ImVec2(36.0F, 36.0F));
-        }
-        ImGui::SameLine(0.0F, 10.0F);
-        ImGui::Indent(46.0F);
-
-        ImGui::TextUnformatted(c.name);
-        ImGui::SameLine(0.0F, 8.0F);
-        kit.badge(c.state, c.ready ? EditorTone::success : EditorTone::danger);
-
-        ImGui::SameLine(0.0F, 6.0F);
-        kit.badge(c.project_template, EditorTone::info);
-
-        if (c.ready) {
-            ImGui::SameLine(0.0F, 6.0F);
-            kit.badge(c.bundled ? "BUNDLED ENGINE" : "NEEDS ENGINE",
-                      c.bundled ? EditorTone::success : EditorTone::warning);
-            if (c.cpp) {
-                ImGui::SameLine(0.0F, 6.0F);
-                kit.badge(c.built_module ? "C++ MODULE" : "UNBUILT MODULE",
-                          c.built_module ? EditorTone::info : EditorTone::warning);
-            }
-        }
-
-        if (c.pinned) {
-            ImGui::SameLine(0.0F, 6.0F);
-            kit.badge("PINNED", EditorTone::warning);
-        }
-
-        if (c.ready) {
-            char scenes_badge[48U]{};
-            std::snprintf(scenes_badge, sizeof(scenes_badge), "%zu SCENE%s", c.scenes,
-                          c.scenes == 1U ? "" : "S");
-            ImGui::SameLine(0.0F, 6.0F);
-            kit.badge(scenes_badge, EditorTone::neutral);
-        }
-
-        const float actions_width = 250.0F;
-        const float right_x = (std::max)(220.0F, ImGui::GetWindowWidth() - actions_width);
-        if (ImGui::GetItemRectMax().x - card_min.x + 8 < right_x) ImGui::SameLine(right_x);
-        if (kit.action_button("OpenEditor", EditorIcon::renderer, "Editor", EditorButtonStyle::primary,
-                              c.ready)) {
-            action = Action::editor;
-        }
-        ImGui::SameLine(0.0F, 6.0F);
-        if (kit.action_button("RunGame", EditorIcon::play, "Play", EditorButtonStyle::secondary, c.ready)) {
-            action = Action::play;
-        }
-        ImGui::SameLine(0.0F, 6.0F);
-        if (kit.icon_button("PinBtn", EditorIcon::eye, c.pinned ? "Unpin project" : "Pin project to top",
-                            EditorButtonStyle::quiet, true, c.pinned)) {
-            action = Action::pin;
-        }
-        ImGui::SameLine(0.0F, 4.0F);
-        if (kit.icon_button("ExplorerBtn", EditorIcon::folder, "Open project folder",
-                            EditorButtonStyle::quiet, c.has_directory)) {
-            action = Action::folder;
-        }
-
-        if (*c.description) {
-            ImGui::TextDisabled("%s", c.description);
-        } else if (!c.ready && *c.diagnostic) {
-            kit.status_text(c.diagnostic, EditorTone::warning);
-        } else {
-            ImGui::TextDisabled("Startup scene: assets/%s", c.startup);
-        }
-
-        ImGui::TextDisabled("%s", c.directory);
-        ImGui::Unindent(46.0F);
-
-        const bool hovered_card =
-            ImGui::IsMouseHoveringRect(card_min, card_max) && !ImGui::IsAnyItemHovered();
-        if (!busy && hovered_card && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            action = Action::select;
-        }
-        if (!busy && hovered_card && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && c.ready) {
-            action = Action::editor;
+    draw.AddRectFilledMultiColor(origin, end, shade(0.05F), shade(0.16F), shade(0.46F), shade(0.32F));
+    draw.AddCircleFilled(at(0.75F, 0.32F), size.y * 0.105F, shade(0.85F), 24);
+    // Overlapping silhouettes, with no per-frame image generation or file access.
+    // Adjacent quads share edges. Blending every edge produces vertical seams.
+    const auto flags = draw.Flags;
+    draw.Flags &= ~ImDrawListFlags_AntiAliasedFill;
+    constexpr int segments = 22;
+    for (int layer = 0; layer < 3; ++layer) {
+        ImVec2 previous{};
+        for (int i = 0; i <= segments; ++i) {
+            seed = seed * 1664525U + 1013904223U;
+            const float x = static_cast<float>(i) / segments;
+            const float noise = static_cast<float>(seed >> 24) / 255.0F;
+            const float slope = (layer == 1 ? 1.0F - x : x);
+            const ImVec2 point = at(x, 0.22F + static_cast<float>(layer) * 0.18F +
+                0.22F * slope + noise * 0.15F);
+            if (i) draw.AddQuadFilled(previous, point, {point.x, end.y}, {previous.x, end.y},
+                shade(layer == 0 ? 0.17F : layer == 1 ? 0.08F : 0.025F));
+            previous = point;
         }
     }
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-    ImGui::Spacing();
-    return action;
+    draw.Flags = flags;
+    if (card.icon != ImTextureID{}) {
+        const float half = (std::min)(size.y * 0.34F, 36.0F);
+        ImVec2 mid = at(0.5F, 0.5F);
+        draw.AddImage(card.icon, {mid.x-half,mid.y-half}, {mid.x+half,mid.y+half});
+    }
+}
+} // namespace
+
+Action card(EditorUiKit &kit, const Card &c, bool is_selected, bool busy, float tile_width) {
+    const bool grid = tile_width > 0;
+    const float width = grid ? tile_width : (std::max)(1.0F, ImGui::GetContentRegionAvail().x);
+    const float text_height = ImGui::GetTextLineHeightWithSpacing();
+    const float cover_height = grid ? (std::min)(128.0F, width * 0.55F) : text_height * 2 + 6;
+    const ImVec2 size(width, cover_height + 20 + (grid ? text_height * 2 + 6 : 0));
+    const bool clicked = ImGui::InvisibleButton("##card", size, ImGuiButtonFlags_EnableNav);
+    const bool hovered = ImGui::IsItemHovered();
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    Action action = clicked ? Action::select : Action::none;
+    if (hovered && ImGui::IsMouseDoubleClicked(0) && c.ready) action = Action::editor;
+    if (ImGui::IsItemVisible()) {
+        ImDrawList& draw = *ImGui::GetWindowDrawList();
+        const ImGuiCol bg = is_selected ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button;
+        draw.AddRectFilled(a, b, ImGui::GetColorU32(bg), 8);
+        draw.AddRect(a, b, ImGui::GetColorU32(is_selected || ImGui::IsItemFocused() ?
+            EditorUiKit::color(EditorTone::primary) : EditorUiKit::border_color()), 8);
+        draw.PushClipRect(a, b, true);
+        const float picture_width = grid ? width-20 : (std::min)(106.0F, width*0.24F);
+        cover(c, {a.x+10,a.y+10}, {picture_width,cover_height});
+        const ImVec2 text(a.x + (grid ? 10 : picture_width + 22), a.y + (grid ? cover_height+16 : 13));
+        draw.AddText(text, ImGui::GetColorU32(ImGuiCol_Text), c.name);
+        char info[128]{};
+        std::snprintf(info, sizeof(info), "%s%s  /  %s", c.pinned ? "Pinned  /  " : "",
+            c.cpp ? "C++" : c.project_template, c.state);
+        draw.AddText({text.x, text.y+text_height}, ImGui::GetColorU32(c.ready ?
+            kit.muted_text_color() : kit.color(EditorTone::warning)), info);
+        draw.PopClipRect();
+    }
+    if (hovered && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("%s\n%s\n%s", c.name, c.directory, c.ready ? c.description : c.diagnostic);
+    if (!busy && ImGui::BeginPopupContextItem("##project-actions")) {
+        if (ImGui::MenuItem("Open in Editor", nullptr, false, c.ready)) action = Action::editor;
+        if (ImGui::MenuItem("Run game", nullptr, false, c.ready)) action = Action::play;
+        if (ImGui::MenuItem(c.pinned ? "Unpin" : "Pin")) action = Action::pin;
+        if (ImGui::MenuItem("Open folder", nullptr, false, c.has_directory)) action = Action::folder;
+        ImGui::EndPopup();
+    }
+    return busy ? Action::none : action;
 }
 
 bool details_header(EditorUiKit &kit, bool selected) {
-    kit.panel_header(EditorIcon::renderer, "Project Details",
-                     "Inspect manifest settings, scenes, and launch options");
-
     if (!selected) {
         kit.empty_state(EditorIcon::folder, "Select a project", "Select a project to view its settings.");
         return false;
@@ -204,19 +161,28 @@ bool details_header(EditorUiKit &kit, bool selected) {
 }
 
 void overview(EditorUiKit &kit, const Card &c, const char *last_opened) {
-    kit.section_header(EditorIcon::brand, "Overview");
+    const float width = (std::max)(1.0F, ImGui::GetContentRegionAvail().x);
+    const ImVec2 size(width, (std::min)(width * 0.42F, ImGui::GetWindowHeight() * 0.29F));
+    cover(c, ImGui::GetCursorScreenPos(), size);
+    ImGui::Dummy(size);
+    ImGui::PushFont(nullptr, 22.0F);
+    ImGui::TextWrapped("%s", c.name);
+    ImGui::PopFont();
+    ImGui::PushStyleColor(ImGuiCol_Text, kit.muted_text_color());
+    ImGui::TextWrapped("%s", c.directory);
+    ImGui::PopStyleColor();
+    if (*c.description) ImGui::TextWrapped("%s", c.description);
     if (kit.begin_property_grid("##OverviewGrid")) {
-        kit.property_row("Status");
-        kit.badge(c.state, c.ready ? EditorTone::success : EditorTone::danger);
-
-        kit.property_row("Template");
-        ImGui::TextUnformatted(c.project_template);
-
-        kit.property_row("Location");
-        ImGui::TextWrapped("%s", c.directory);
-
+        kit.property_row("Engine");
+        ImGui::TextColored(kit.color(c.bundled ? EditorTone::success : EditorTone::warning), "%s",
+                           c.bundled ? "Bundled" : "Not bundled");
+        kit.property_row("Startup");
+        ImGui::TextWrapped("%s", c.startup);
+        kit.property_row("Project");
+        ImGui::Text("%s  /  %zu %s", c.cpp ? (c.built_module ? "C++" : "C++ (unbuilt)") : c.project_template,
+                    c.scenes, c.scenes == 1 ? "scene" : "scenes");
         if (*last_opened) {
-            kit.property_row("Last Opened");
+            kit.property_row("Last opened");
             ImGui::TextUnformatted(last_opened);
         }
         kit.end_property_grid();
@@ -280,7 +246,7 @@ const std::string *scene_list(EditorUiKit &kit, const std::vector<std::string> &
 }
 
 void launch_options(EditorUiKit &kit, int &launch_resolution_preset_, int &launch_validation_mode_) {
-    kit.section_header(EditorIcon::play, "Launch Options");
+
     if (kit.begin_property_grid("##LaunchOptsGrid")) {
         kit.property_row("Resolution");
         ImGui::SetNextItemWidth(-1.0F);
@@ -326,24 +292,20 @@ Action studios(EditorUiKit &kit) {
 
 Action launch_buttons(EditorUiKit &kit, bool ready, bool has_directory) {
     Action result = Action::none;
-    ImGui::Spacing();
+    const bool wide = ImGui::GetContentRegionAvail().x > 285;
+    const float primary_width = wide ? ImGui::GetContentRegionAvail().x - 124 : -1.0F;
     if (kit.action_button("InspectorOpenEditor", EditorIcon::renderer, "Open in Editor",
-                          EditorButtonStyle::primary, ready, false, {-1, 34}))
+                          EditorButtonStyle::primary, ready, false, {primary_width, 36}))
         result = Action::editor;
-    ImGui::Spacing();
-    if (kit.action_button("InspectorLaunchRuntime", EditorIcon::play, "Launch Runtime",
-                          EditorButtonStyle::secondary, ready, false, {-1, 32}))
+    if (wide) ImGui::SameLine();
+    if (kit.action_button("InspectorLaunchRuntime", EditorIcon::play, "Run game",
+                          EditorButtonStyle::secondary, ready, false, {-1, 36}))
         result = Action::play;
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-    if (kit.action_button("InspectorOpenFolder", EditorIcon::folder, "Open Project Folder",
-                          EditorButtonStyle::secondary, has_directory, false, {-1, 0}))
-        result = Action::folder;
-    ImGui::Spacing();
-    if (kit.action_button("InspectorRemoveBtn", EditorIcon::revert, "Remove from Registry",
-                          EditorButtonStyle::danger, true, false, {-1, 0}))
-        result = Action::remove;
+    if (kit.action_button("InspectorOpenFolder", EditorIcon::folder, "Open folder",
+                          EditorButtonStyle::quiet, has_directory)) result = Action::folder;
+    ImGui::SameLine();
+    if (kit.action_button("InspectorRemoveBtn", EditorIcon::revert, "Unregister",
+                          EditorButtonStyle::quiet)) result = Action::remove;
     return result;
 }
 
