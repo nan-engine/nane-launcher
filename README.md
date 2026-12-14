@@ -42,7 +42,11 @@ The catalog is also available from the command line.
 
 ## Project plugins on Windows
 
-For prebuilt plugins, select Nane 0.1.8 or later and extract a [plugin ZIP](https://github.com/nan-engine/nane-plugins)
+With a matching NaneTools SDK and a Windows engine that includes standard plugins, new projects
+start with the engine's nine providers. Use **Plugins... → Standard plugins** to change the project
+selection. **Disable all** leaves separately installed packages alone. Reopen the project to apply changes.
+
+For external prebuilt plugins, select Nane 0.1.8 or later and extract a [plugin ZIP](https://github.com/nan-engine/nane-plugins)
 to a separate folder. In **Plugins → + Add plugin → Prebuilt DLLs**, enter the directory containing
 `nane.plugins.json` and `.nane`. Click **Import package**. Check the source of native DLLs before
 enabling them. Dependencies activate automatically. Restart the project to use the new selection.
@@ -66,6 +70,8 @@ The source workflow needs a plugin-enabled engine, Git, CMake and Visual Studio 
 
 ```bat
 nane_launcher.exe --plugins DIR list
+nane_launcher.exe --plugins DIR disable-standard
+nane_launcher.exe --plugins DIR enable-standard
 nane_launcher.exe --plugins DIR import --directory EXTRACTED_FOLDER --id rain
 nane_launcher.exe --plugins DIR enable --id rain --trust
 nane_launcher.exe --plugins DIR versions --id hello
@@ -81,7 +87,9 @@ The editor exposes this tool when started with `--project DIR --mcp-stdio`.
 
 ## Build and package
 
-On Windows, use a tools SDK containing `include/plugin_panel.hpp` and set `NaneTools_DIR` to the `cmake` directory of the Release [tools SDK](https://github.com/nan-engine/nane/blob/main/docs/ENGINE_MODULES.md). Run:
+The Windows build script uses the Release [tools SDK](https://github.com/nan-engine/nane/blob/main/docs/ENGINE_MODULES.md)
+from a built sibling Nane checkout. Set `NaneTools_DIR` to the SDK's `cmake` directory to select an installed SDK.
+Use a build with standard plugin support for both project management and Ship.
 
 ```bat
 scripts\build_windows.cmd

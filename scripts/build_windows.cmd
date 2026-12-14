@@ -1,7 +1,14 @@
 @echo off
 setlocal EnableExtensions
 for %%I in ("%~dp0..") do set "APP_ROOT=%%~fI"
-if not defined NaneTools_DIR if exist "%LOCALAPPDATA%\nane\SDK\0.1.8\windows-release\include\nane_services.h" set "NaneTools_DIR=%LOCALAPPDATA%\nane\SDK\0.1.8\windows-release\cmake"
+rem Use the matching plugin manager and Ship implementation in adjacent source builds.
+rem An explicitly selected SDK always wins.
+set "ENGINE_RELEASE=%APP_ROOT%\..\nane\build\windows-release"
+if not defined NaneTools_DIR if exist "%ENGINE_RELEASE%\nane_studio.lib" if exist "%ENGINE_RELEASE%\NaneToolsConfig.cmake" (
+    cmake --install "%ENGINE_RELEASE%" --component NaneTools --prefix "%APP_ROOT%\build\windows-release\_deps\nane-tools"
+    if errorlevel 1 exit /b 1
+    set "NaneTools_DIR=%APP_ROOT%\build\windows-release\_deps\nane-tools\cmake"
+)
 if not defined NaneTools_DIR set "NaneTools_DIR=%LOCALAPPDATA%\nane\SDK\windows-release\cmake"
 if not exist "%NaneTools_DIR%\NaneToolsConfig.cmake" (
     echo Set NaneTools_DIR to the cmake directory of the Release NaneTools SDK.

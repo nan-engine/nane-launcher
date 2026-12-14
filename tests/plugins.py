@@ -1,4 +1,5 @@
 """Offline Git, dependency, build and stdio contract for the Windows launcher."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -75,6 +76,26 @@ def exercise(root):
             assert before == (lock.read_bytes() if lock.exists() else None)
         else:
             return json.loads(result)
+
+    # Engine-owned DLLs have a separate catalog and never enter the Git lock.
+    plugins = bin_dir / "plugins"
+    specs = {}
+    for key, requires in (("weather", []), ("rain", [dict(id="weather", version=VERSION)])):
+        file = plugins / key / f"nane_{key}.dll"
+        file.parent.mkdir(parents=True)
+        file.write_bytes(key.encode())
+        specs[key] = dict(version=VERSION, engine="*", dependencies=requires,
+                          binary=hashlib.sha256(file.read_bytes()).hexdigest())
+    (plugins / "standard.json").write_text(json.dumps(dict(format=1, packages=specs)))
+    assert run("list")["active"] == ["weather", "rain"] and not lock.exists()
+    assert not run("disable", "--id", "weather")["active"]
+    assert run("enable", "--id", "rain")["active"] == ["weather", "rain"]
+    assert not run("disable-standard")["active"]
+    assert not json.loads(lock.read_text())["packages"]
+    assert not (project / ".nane/plugins/bin").exists()
+    assert run("enable-standard")["active"] == ["weather", "rain"]
+    (plugins / "weather/nane_weather.dll").unlink()
+    assert not run("list")["packages"]
 
     repo(root, "shared", engine="0.1.5")
     repo(root, "shared", version="1.10.0")

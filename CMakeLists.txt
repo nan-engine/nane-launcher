@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(nane_launcher VERSION 0.1.5 LANGUAGES C CXX)
+project(nane_launcher VERSION 0.1.6 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(FetchContent)
@@ -13,8 +13,8 @@ set(common src/releases.cpp src/catalog.cpp src/catalog_panel.cpp src/project_vi
 if(WIN32)
     enable_language(RC)
     find_package(NaneTools CONFIG REQUIRED)
-    if(NOT EXISTS "${NaneTools_DIR}/../include/nane_services.h")
-        message(FATAL_ERROR "Set NaneTools_DIR to a Release NaneTools SDK 0.1.8 or newer")
+    if(NOT NaneTools_STANDARD_PLUGINS)
+        message(FATAL_ERROR "Set NaneTools_DIR to a Release NaneTools SDK with standard plugin support")
     endif()
     add_executable(nane_launcher src/launcher_main.cpp src/launcher_application.cpp src/plugin_commands.cpp
         ${common} resources/nane_launcher.rc)

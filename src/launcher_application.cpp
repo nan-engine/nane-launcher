@@ -2160,7 +2160,8 @@ void LauncherApplication::launch_project_in_editor(
     }
 
     try {
-        const auto packages = plugins::read_lock(item.entry.project_directory);
+        const auto packages = plugins::resolve(plugins::read_project(item.entry.project_directory),
+                                               editor_exe->parent_path());
         const auto enabled = plugins::active(packages);
         if (!enabled.empty())
             plugins::check_engine(packages, enabled, plugins::host_version(editor_exe->parent_path()));
@@ -2207,15 +2208,18 @@ void LauncherApplication::launch_project_in_runtime(
         return;
     }
 
-    // Old bundled runtimes may predate the plugin ABI. Use the selected
-    // installation for projects with active plugins, just like the editor.
+    // A local runtime can predate the standard plugins or still contain a
+    // provider removed from the selected engine. Use the same bin as the editor.
     bool use_active_engine = false;
     try {
-        const auto packages = plugins::read_lock(project_dir);
+        const auto bin = active_bin("nane");
+        const auto packages = plugins::resolve(plugins::read_project(project_dir), bin);
         const auto enabled = plugins::active(packages);
-        use_active_engine = !enabled.empty();
-        if (use_active_engine)
-            plugins::check_engine(packages, enabled, plugins::host_version(active_bin("nane")));
+        const bool standard = !bin.empty() && std::filesystem::is_regular_file(bin / plugins::host_name) &&
+                              plugins::read_json(bin / plugins::host_name).value("standard", false);
+        use_active_engine = standard || !enabled.empty();
+        if (!enabled.empty())
+            plugins::check_engine(packages, enabled, plugins::host_version(bin));
     } catch (const std::exception& error) {
         status_message_ = std::string("Check Plugins: ") + error.what();
         status_tone_ = EditorTone::danger;
