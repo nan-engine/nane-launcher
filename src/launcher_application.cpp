@@ -74,6 +74,10 @@ std::filesystem::path projects_root() {
     return environment_path(L"USERPROFILE") / "Documents" / "nane" / "Projects";
 }
 
+bool use_default_registry(const LauncherCliOptions& options) {
+    return options.registry_path.empty() && environment_path(L"NANE_PROJECT_REGISTRY").empty();
+}
+
 std::filesystem::path active_bin(const char* product) {
     std::ifstream stream(launcher_home() / "catalog.json");
     if (!stream) return {};
@@ -158,10 +162,10 @@ void print_pm_usage() {
         << "    --init-manifest       Create project.naneproject.json if missing\n"
         << "  --remove DIR            Remove a project from registry (keeps files)\n"
         << "  --scan DIR              Scan immediate subfolders for projects\n"
-        << "  --build-game DIR        Bundle runtime (.exe + nane_engine.dll) and compile C++ module in DIR\n"
+        << "  --build-game DIR        Link game to selected engine and compile C++ module in DIR\n"
         << "  --ship DIR              Export a standalone Release game from DIR\n"
         << "    --output DIR          New destination folder (must not exist)\n"
-        << "  --build-all-games       Update runtime (.exe + nane_engine.dll) and compile modules for all ready projects\n"
+        << "  --build-all-games       Link all ready games to the selected engine and compile modules\n"
         << "  --set-icon DIR          Apply --icon image/.ico to project DIR\n"
         << "    --icon FILE           Source .png/.ico/.jpg/.bmp/.tga for --set-icon\n"
         << "  -h, --help              Show this help text\n";
@@ -470,7 +474,7 @@ int LauncherApplication::run(const int argc, char** const argv) {
     }
 
     select_engine();
-    registry_file_path_ = options_.registry_path.empty() && environment_path(L"NANE_PROJECT_REGISTRY").empty()
+    registry_file_path_ = use_default_registry(options_)
         ? launcher_home() / "project_registry.json" : default_project_registry_path(options_.registry_path);
 
     if (options_.cli_list || options_.cli_create ||
@@ -510,7 +514,9 @@ int LauncherApplication::run_cli_action(
         std::cerr << "Registry load error: " << error << '\n';
         return 1;
     }
-    if (!registry_existed && options.registry_path.empty()) {
+    // Never let a fresh, explicitly selected registry pick up unrelated projects
+    // before a batch command such as --build-all-games.
+    if (!registry_existed && use_default_registry(options)) {
         const std::filesystem::path default_root =
             projects_root();
         if (std::filesystem::is_directory(default_root, ec) && !ec) {
@@ -552,6 +558,7 @@ int LauncherApplication::run_cli_action(
                     ? insp.manifest.executable
                     : std::string{};
             item["runtime_bundled"] = insp.runtime_bundled;
+            item["engine_mode"] = insp.engine_dll_exists ? "local" : "shared";
             item["engine_dll_exists"] = insp.engine_dll_exists;
             item["game_module"] =
                 insp.state == ProjectDiskState::ready
@@ -609,6 +616,8 @@ int LauncherApplication::run_cli_action(
             out["game_module"] = created.manifest.game_module;
         }
         out["runtime_bundled"] = created.runtime_bundled;
+        out["engine_mode"] = inspect_project_directory(created.project_directory).engine_dll_exists
+            ? "local" : "shared";
         if (!created.bundle_warning.empty()) {
             out["bundle_warning"] = created.bundle_warning;
         }
@@ -692,6 +701,7 @@ int LauncherApplication::run_cli_action(
         out["project_directory"] = path_to_utf8_str(res.project_directory);
         out["executable_path"] = path_to_utf8_str(res.executable_path);
         out["engine_dll_path"] = path_to_utf8_str(res.engine_dll_path);
+        out["engine_mode"] = insp.engine_dll_exists ? "local" : "shared";
         out["copied_engine_dll"] = res.copied_engine_dll;
         out["icon_path"] = path_to_utf8_str(res.icon_path);
         out["copied_shaders"] = res.copied_shaders;
@@ -746,6 +756,7 @@ int LauncherApplication::run_cli_action(
             row["name"] = insp.manifest.name;
             row["executable_path"] = path_to_utf8_str(res.executable_path);
             row["engine_dll_path"] = path_to_utf8_str(res.engine_dll_path);
+            row["engine_mode"] = insp.engine_dll_exists ? "local" : "shared";
             row["copied_engine_dll"] = res.copied_engine_dll;
             row["compiled_game_module"] = compiled_module;
             if (compiled_module && !mod_res.module_path.empty()) {
@@ -1036,7 +1047,7 @@ void LauncherApplication::reload_registry_and_cache(
     if (!registry_.load_or_initialize(registry_file_path_, error)) {
         status_message_ = "Registry load failed: " + error;
         status_tone_ = EditorTone::danger;
-    } else if (auto_scan_first_time && !existed) {
+    } else if (auto_scan_first_time && !existed && use_default_registry(options_)) {
         const std::filesystem::path default_dir =
             projects_root();
         if (std::filesystem::is_directory(default_dir, ec) && !ec) {
@@ -1273,7 +1284,7 @@ launcher_view::Card LauncherApplication::card_data(const CachedProjectItem& item
     const auto& disk = item.inspection;
     return {entry.name.c_str(), project_disk_state_label(disk.state), entry.template_id.c_str(),
         entry.description.c_str(), disk.diagnostic.c_str(), entry.startup_scene.c_str(), item.directory_utf8.c_str(),
-        disk.scene_relative_paths.size(), disk.state == ProjectDiskState::ready, entry.pinned, disk.runtime_bundled,
+        disk.scene_relative_paths.size(), disk.state == ProjectDiskState::ready, entry.pinned, disk.engine_dll_exists,
         disk.has_cpp_code || !disk.manifest.game_module.empty(), disk.game_module_built,
         disk.state != ProjectDiskState::missing_directory, item.icon_preview.valid() ? item.icon_preview.imgui_id() : ImTextureID{},
         item.cover.valid() ? item.cover.imgui_id() : ImTextureID{}, item.cover_aspect};
@@ -1401,9 +1412,7 @@ void LauncherApplication::build_inspector_panel() {
         if (ui_kit_.action_button(
                 "InspectorBundleGame",
                 EditorIcon::cube,
-                selected.inspection.runtime_bundled
-                    ? "Update Engine (.exe + .dll)"
-                    : "Bundle Engine (.exe + .dll)",
+                "Link game to selected engine",
                 EditorButtonStyle::secondary,
                 true,
                 false,
@@ -1518,18 +1527,11 @@ void LauncherApplication::build_inspector_panel() {
         ImGui::Text(
             "Executable: %s",
             selected.inspection.manifest.executable.c_str());
-        ui_kit_.badge(
-            selected.inspection.runtime_bundled
-                ? "ENGINE READY (.EXE+.DLL)"
-                : "NEEDS ENGINE (.EXE+.DLL)",
-            selected.inspection.runtime_bundled
-                ? EditorTone::success
-                : EditorTone::warning);
+        ui_kit_.badge(selected.inspection.engine_dll_exists ? "LOCAL ENGINE" : "SHARED ENGINE",
+                      EditorTone::success);
         ImGui::SameLine(0.0F, 6.0F);
-        ImGui::TextDisabled(
-            "Engine DLL: %s (%s)",
-            std::string(engine_shared_library_filename).c_str(),
-            selected.inspection.engine_dll_exists ? "ok" : "missing");
+        ImGui::TextDisabled("%s", selected.inspection.engine_dll_exists
+            ? "Project DLL override" : "Selected installation");
         ImGui::TextDisabled(
             "Icon: %s (%s)",
             selected.inspection.manifest.icon_path.c_str(),
@@ -1692,7 +1694,7 @@ void LauncherApplication::build_create_project_modal() {
         path_to_utf8_str(preview_target).c_str());
 
     ImGui::Checkbox(
-        "Bundle standalone game runtime (.exe + nane_engine.dll)",
+        "Create game executable linked to the selected engine",
         &create_bundle_runtime_);
 
     ImGui::Checkbox(
@@ -2208,16 +2210,12 @@ void LauncherApplication::launch_project_in_runtime(
         return;
     }
 
-    // A local runtime can predate the standard plugins or still contain a
-    // provider removed from the selected engine. Use the same bin as the editor.
-    bool use_active_engine = false;
+    // Always start the selected host. Its bootstrap resolves a project DLL
+    // override before loading the game module, also for standard plugins.
     try {
         const auto bin = active_bin("nane");
         const auto packages = plugins::resolve(plugins::read_project(project_dir), bin);
         const auto enabled = plugins::active(packages);
-        const bool standard = !bin.empty() && std::filesystem::is_regular_file(bin / plugins::host_name) &&
-                              plugins::read_json(bin / plugins::host_name).value("standard", false);
-        use_active_engine = standard || !enabled.empty();
         if (!enabled.empty())
             plugins::check_engine(packages, enabled, plugins::host_version(bin));
     } catch (const std::exception& error) {
@@ -2225,15 +2223,7 @@ void LauncherApplication::launch_project_in_runtime(
         status_tone_ = EditorTone::danger;
         return;
     }
-    ProjectInspection current_insp = items_[item_index].inspection;
-    if (!current_insp.runtime_bundled && !use_active_engine) {
-        BundleProjectRuntimeResult bundle_res{};
-        std::string bundle_err;
-        if (bundle_project_runtime(project_dir, bundle_res, bundle_err)) {
-            refresh_cached_inspections();
-            current_insp = inspect_project_directory(project_dir);
-        }
-    }
+    const auto& current_insp = items_[item_index].inspection;
     if (current_insp.has_cpp_code && !current_insp.game_module_built) {
         CompileProjectModuleResult mod_res{};
         std::string mod_err;
@@ -2243,28 +2233,16 @@ void LauncherApplication::launch_project_in_runtime(
             return;
         }
         refresh_cached_inspections();
-        current_insp = inspect_project_directory(project_dir);
     }
 
-    std::filesystem::path launch_exe{};
-    std::vector<std::string> args;
-    if (current_insp.runtime_bundled && !use_active_engine) {
-        launch_exe = current_insp.executable_path;
-    } else {
-        const auto runtime_exe =
-            find_sibling_executable(executable_name_runtime());
-        if (!runtime_exe) {
-            status_message_ =
-                "Could not find " + executable_name_runtime() +
-                " in the active engine. Choose an engine in Engines and studios.";
-            status_tone_ = EditorTone::danger;
-            return;
-        }
-        launch_exe = *runtime_exe;
-        args.emplace_back("--project");
-        args.push_back(dir_utf8);
+    const auto runtime = find_sibling_executable(executable_name_runtime());
+    if (!runtime) {
+        status_message_ = "Select a built engine in Engines and studios.";
+        status_tone_ = EditorTone::danger;
+        return;
     }
-
+    const auto& launch_exe = *runtime;
+    std::vector<std::string> args{"--project", dir_utf8};
     launcher_view::append_launch_options(args, launch_resolution_preset_, launch_validation_mode_);
 
     std::string launch_err;
@@ -2386,10 +2364,7 @@ void LauncherApplication::bundle_selected_project_runtime() {
         return;
     }
     refresh_cached_inspections();
-    status_message_ =
-        "Updated engine runtime ('" +
-        path_to_utf8_str(res.executable_path.filename()) + "' + " +
-        std::string(engine_shared_library_filename) + ").";
+    status_message_ = "Game uses " + path_to_utf8_str(res.engine_dll_path);
     status_tone_ = EditorTone::success;
 }
 

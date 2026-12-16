@@ -59,9 +59,27 @@ trusting native builds and DLLs. The editor exposes the same panel in **File →
 
 **Pull** refreshes a tracked branch or checks the pinned tag. Use **Update to latest** or enter a version
 to switch tags. **Rebuild** cleans first. **Disable** keeps the package installed. **Remove** drops unused
-dependencies. Resolve failures leave the previous lock intact. With active plugins, Play uses the selected
-engine to avoid running an older bundled executable. Update the project's standalone engine before launching
-an old bundle outside Launcher.
+dependencies. Resolve failures leave the previous lock intact. Play always opens the project in place with the selected Release engine.
+
+### Shared Windows runtime
+
+Use Nane 0.1.14 or later for linked Windows projects. Select the Release installation
+in **Engines and studios** before building the game. With a prebuilt engine, C++ module
+builds require Visual Studio 2022 C++, CMake and Ninja on PATH. The matching Tools SDK
+provides Ninja in its `tools` directory.
+
+Pass `--registry FILE` or set `NANE_PROJECT_REGISTRY` to isolate a batch build. A new
+explicit registry starts empty. Use `--register` or `--scan` to add projects to it.
+
+Build Game and `--build-all-games` write a small project executable and the selected absolute
+Release bin path to `.nane/engine-bin.txt`. Rebuild the engine in that directory to update all
+games on the next start. After switching installations, run Build Game to rebind the project
+executable. Play uses the current selection directly. Keep the binding machine-local.
+
+A compatible `nane_engine.dll` placed in the project root overrides the shared core. Build Game
+preserves it. Remove it to resume sharing. An invalid override stops startup with a diagnostic.
+Only **Ship** packages the engine and renderer in a separate output directory. Set
+`NANE_TRACE_RUNTIME=1` to print the resolved module paths.
 
 The built-in catalog is [resources/plugins.json](resources/plugins.json). Add a key for each manifest ID
 with `name` and `url`. Launcher copies this catalog to its data directory for the editor.

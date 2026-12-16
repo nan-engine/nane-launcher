@@ -174,8 +174,12 @@ void overview(EditorUiKit &kit, const Card &c, const char *last_opened) {
     if (*c.description) ImGui::TextWrapped("%s", c.description);
     if (kit.begin_property_grid("##OverviewGrid")) {
         kit.property_row("Engine");
+#ifdef _WIN32
+        ImGui::TextColored(kit.color(EditorTone::success), "%s", c.bundled ? "Local" : "Shared");
+#else
         ImGui::TextColored(kit.color(c.bundled ? EditorTone::success : EditorTone::warning), "%s",
                            c.bundled ? "Bundled" : "Not bundled");
+#endif
         kit.property_row("Startup");
         ImGui::TextWrapped("%s", c.startup);
         kit.property_row("Project");

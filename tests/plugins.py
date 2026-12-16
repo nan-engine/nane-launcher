@@ -55,8 +55,10 @@ def repo(root, name, dependencies=(), version=VERSION, engine=">=0.1.0 <0.2.0", 
 def exercise(root):
     project = root / "test project"
     project.mkdir()
+    (project / "assets").mkdir()
     (project / "project.naneproject.json").write_text(json.dumps(
-        {"format": "nane_project", "version": 1, "name": "Plugin test"}))
+        {"format": "nane_project", "version": 1, "name": "Plugin test",
+         "startup_scene": "scenes/editor_scene.json", "executable": "fixture.exe"}))
     home = root / "home"
     home.mkdir()
     bin_dir = root / "engine"
@@ -65,6 +67,14 @@ def exercise(root):
                       GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
     command("git", "config", "--global", f"url.{root.as_uri()}/.insteadOf", BASE)
     (home / "catalog.json").write_text(json.dumps({"active": {"nane": str(bin_dir)}}))
+    # First launch with a custom registry must not import the normal projects.
+    os.environ["NANE_PROJECTS_ROOT"] = str(root)
+    os.environ["NANE_PROJECT_REGISTRY"] = str(home / "isolated.json")
+    assert not json.loads(command(APP, "--list"))["projects"]
+    assert not json.loads(command(APP, "--registry", home / "explicit.json", "--list"))["projects"]
+    del os.environ["NANE_PROJECT_REGISTRY"]
+    discovered = json.loads(command(APP, "--list"))["projects"]
+    assert len(discovered) == 1, discovered
     host = bin_dir / "nane-plugin-host.json"
     host.write_text('{"version":"0.1.5","abi":1}')
     lock = project / "nane.plugins.json"
