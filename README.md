@@ -43,8 +43,10 @@ The catalog is also available from the command line.
 ## Project plugins on Windows
 
 With a matching NaneTools SDK and a Windows engine that includes standard plugins, new projects
-start with the engine's nine providers. Use **Plugins... → Standard plugins** to change the project
+start with the engine's standard providers. Use **Plugins... → Standard plugins** to change the project
 selection. **Disable all** leaves separately installed packages alone. Reopen the project to apply changes.
+
+Select a ready project and choose **Team board** to open its tasks, notes and Canvas assets in a separate window. The selected engine must include `nane_board.exe` and the enabled Team plugin. The project stores its data under `team/`.
 
 For external prebuilt plugins, select Nane 0.1.8 or later and extract a [plugin ZIP](https://github.com/nan-engine/nane-plugins)
 to a separate folder. In **Plugins → + Add plugin → Prebuilt DLLs**, enter the directory containing

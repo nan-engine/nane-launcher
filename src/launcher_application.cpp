@@ -1397,6 +1397,28 @@ void LauncherApplication::build_inspector_panel() {
     default: break;
     }
 
+    if (is_ready && ui_kit_.action_button("TeamBoard", EditorIcon::list, "Team board",
+            EditorButtonStyle::secondary, true, false, {-1, 0})) {
+        try {
+            const auto bin = active_bin("nane");
+            const auto& root = selected.entry.project_directory;
+            const auto packages = plugins::resolve(plugins::read_project(root), bin);
+            if (bin.empty() || !std::filesystem::is_regular_file(bin / "nane_board.exe") ||
+                !packages.contains("team") || !packages.at("team").value("standard", false))
+                throw std::runtime_error("Choose an engine with the standard Team plugin.");
+            if (!packages.at("team").value("enabled", false))
+                throw std::runtime_error("Enable Team in Project settings, scenes & plugins.");
+            std::string error;
+            const std::array<std::string,2> args{"--project",selected.directory_utf8};
+            if (!launch_detached_executable(bin / "nane_board.exe", args, root, error))
+                throw std::runtime_error(error);
+            status_message_ = "Opened Team board for " + selected.entry.name;
+            status_tone_ = EditorTone::info;
+        } catch (const std::exception& e) {
+            status_message_ = e.what();
+            status_tone_ = EditorTone::warning;
+        }
+    }
     if (ImGui::CollapsingHeader("Launch options"))
         launcher_view::launch_options(ui_kit_, launch_resolution_preset_, launch_validation_mode_);
     if (is_ready && ImGui::CollapsingHeader("Build & ship")) {
