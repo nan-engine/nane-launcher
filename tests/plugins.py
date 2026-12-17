@@ -56,8 +56,10 @@ def exercise(root):
     project = root / "test project"
     project.mkdir()
     (project / "assets").mkdir()
+    # A launcher linked against the old SDK silently skips projects above 131072 draws.
     (project / "project.naneproject.json").write_text(json.dumps(
         {"format": "nane_project", "version": 1, "name": "Plugin test",
+         "scene_draw_capacity": 262144,
          "startup_scene": "scenes/editor_scene.json", "executable": "fixture.exe"}))
     home = root / "home"
     home.mkdir()
@@ -74,7 +76,7 @@ def exercise(root):
     assert not json.loads(command(APP, "--registry", home / "explicit.json", "--list"))["projects"]
     del os.environ["NANE_PROJECT_REGISTRY"]
     discovered = json.loads(command(APP, "--list"))["projects"]
-    assert len(discovered) == 1, discovered
+    assert len(discovered) == 1 and discovered[0]["ready"], discovered
     host = bin_dir / "nane-plugin-host.json"
     host.write_text('{"version":"0.1.5","abi":1}')
     lock = project / "nane.plugins.json"
