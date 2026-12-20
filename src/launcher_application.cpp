@@ -142,11 +142,12 @@ void print_pm_usage() {
         << "Usage:\n"
         << "  nane_launcher [options]\n\n"
         << "GUI Options:\n"
-        << "  --width N               Initial window width (default: 1380)\n"
-        << "  --height N              Initial window height (default: 840)\n"
+        << "  --width N               Initial window width (default: 1440)\n"
+        << "  --height N              Initial window height (default: 860)\n"
         << "  --present MODE          Launcher always uses FIFO (legacy mode names accepted)\n"
         << "  --validation            Enable VK_LAYER_KHRONOS_validation\n"
         << "  --no-validation         Disable validation layer\n"
+        << "  --engines               Open Engines & studios on startup\n"
         << "  --smoke-frames N        Render N UI frames and exit cleanly\n\n"
         << "Registry & Headless CLI Commands:\n"
         << "  --registry PATH         Override project_registry.json in the launcher catalog\n"
@@ -234,6 +235,10 @@ bool LauncherApplication::parse_cli(
         if (arg == "-h" || arg == "--help") {
             out.show_help = true;
             return true;
+        }
+        if (arg == "--engines") {
+            out.show_engines = true;
+            continue;
         }
         if (arg == "--list") {
             out.cli_list = true;
@@ -814,8 +819,12 @@ void LauncherApplication::initialize_gui(
         fatal(SDL_GetError());
     }
     SDL_SetWindowMinimumSize(window_.get(), 920, 560);
+    // SDL on Windows uses the first icon group in this EXE, as does Explorer.
+    // A bundled SDK can carry an older copy of the tool artwork.
+#ifndef _WIN32
     apply_window_builtin_icon(
         window_.get(), BuiltinIconKind::project_manager);
+#endif
 
     surface_.initialize(window_.get(), options.validation, PresentPreference::fifo);
 
@@ -827,6 +836,9 @@ void LauncherApplication::initialize_gui(
     io.IniFilename = nullptr;
 
     ui_kit_.initialize(16.0F);
+    ui_kit_.set_compact(true);
+    desktop::theme();
+    if (options.show_engines) page_ = Page::engines;
     if (!RenderGui::initialize_platform(window_.get())) {
         fatal("Unable to initialize Dear ImGui SDL3 backend.");
     }
@@ -842,6 +854,21 @@ void LauncherApplication::initialize_gui(
         make_project_folder_slug("My Starter Project"));
 
     reload_registry_and_cache(true);
+    output_.add("Launcher", "Loaded " + std::to_string(items_.size()) + " projects from the registry.");
+    if (catalog_.engine_label().empty())
+        output_.add("Engine", "Choose an engine in Engines & studios.", EditorTone::warning);
+    else
+        output_.add("Engine", "Using nane " + catalog_.engine_label() + " (Windows x64).");
+    for (const auto& item : items_)
+        if (item.inspection.state != ProjectDiskState::ready)
+            output_.add("Project", item.entry.name + ": " + item.inspection.diagnostic, EditorTone::warning);
+    if (selected_index_) {
+        const auto& project = items_[*selected_index_];
+        if (project.inspection.state == ProjectDiskState::ready)
+            output_.add("Scenes", project.entry.name + " - " +
+                std::to_string(project.inspection.scene_relative_paths.size()) + " scenes. Startup scene: " +
+                project.entry.startup_scene);
+    }
     running_ = true;
 }
 
@@ -923,6 +950,7 @@ void LauncherApplication::process_event(const SDL_Event& event) {
     ImGui_ImplSDL3_ProcessEvent(&event);
     switch (event.type) {
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        catalog_.reload();
         select_engine();
         break;
     case SDL_EVENT_QUIT:
@@ -1079,6 +1107,7 @@ void LauncherApplication::refresh_cached_inspections() {
         }
     }
     items_.clear();
+    rows_dirty_ = true;
     const auto entries = registry_.entries();
     items_.reserve(entries.size());
     for (const ProjectRegistryEntry& entry : entries) {
@@ -1092,10 +1121,14 @@ void LauncherApplication::refresh_cached_inspections() {
             item.entry.startup_scene = item.inspection.manifest.startup_scene;
         }
         item.directory_utf8 = path_to_utf8_str(entry.project_directory);
+        item.name_lower = ascii_lowercase(item.entry.name);
+        item.opened = entry.last_opened_utc.substr(0, 16);
+        if (item.opened.size() > 10 && item.opened[10] == 'T') item.opened[10] = ' ';
+        item.scene_name = path_to_utf8_str(path_from_utf8_str(item.entry.startup_scene).stem());
         item.search_haystack_lower = ascii_lowercase(
             item.entry.name + " " +
             item.entry.description + " " +
-            item.entry.template_id + " " +
+            item.entry.template_id + " " + item.scene_name + " " +
             item.directory_utf8);
         items_.push_back(std::move(item));
     }
@@ -1151,6 +1184,8 @@ void LauncherApplication::sync_gpu_icon_previews() {
         // Only inspect covers on registry changes. Keep a bounded set, independent
         // of icon uploads, so a missing or oversize cover always has a fallback.
         std::size_t remaining_covers = 16;
+        // Accept full HD captures while preserving the existing total texture budget.
+        std::uint32_t remaining_pixels = 16U * 1024U * 576U;
         for (CachedProjectItem& item : items_) {
             if (item.icon_preview.valid()) {
                 continue;
@@ -1180,10 +1215,12 @@ void LauncherApplication::sync_gpu_icon_previews() {
                 IconRgbaImage image{};
                 if (std::filesystem::file_size(path, ec) <= 4U * 1024U * 1024U && !ec &&
                     load_icon_source_image(path, image, load_err) && image.valid() &&
-                    image.width <= 1024 && image.height <= 576 &&
+                    image.width <= 1920 && image.height <= 1080 &&
+                    image.width * image.height <= remaining_pixels &&
                     surface_.upload(item.cover, image, "ProjectCover", upload_err)) {
                     item.cover_aspect = static_cast<float>(image.width) / static_cast<float>(image.height);
                     --remaining_covers;
+                    remaining_pixels -= image.width * image.height;
                 }
             }
         }
@@ -1213,51 +1250,220 @@ void LauncherApplication::sync_inspector_from_selection() {
 }
 
 void LauncherApplication::build_ui() {
+    using namespace desktop;
     poll_shipping_result();
     plugins_.poll();
-    launcher_view::window(shipping_in_progress_,
-        [&] { build_header_bar(); }, [&] { build_project_list_panel(); },
-        [&] { build_inspector_panel(); }, [&] {
-            launcher_view::footer(ui_kit_, status_message_, status_tone_, path_to_utf8_str(registry_file_path_));
-        }, [&] {
-            ui_kit_.brand_lockup("Launcher");
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-            const auto nav = [&](EditorIcon icon, const char* label, bool active = false) {
-                return ui_kit_.action_button(label, icon, label, EditorButtonStyle::quiet, true, active, {-1, 36});
-            };
-            if (nav(EditorIcon::folder, "Projects", !catalog_open_)) catalog_open_ = false;
-            if (nav(EditorIcon::cube, "Engines & studios")) catalog_open_ = true;
-            if (nav(EditorIcon::search, "Scan folder")) open_folder_picker(FolderPickerTarget::scan_root, projects_root());
-            if (nav(EditorIcon::refresh, "Refresh")) reload_registry_and_cache(false);
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-            ImGui::TextDisabled("OPEN STUDIO");
-            if (nav(EditorIcon::model, "Character Studio"))
-                launch_studio("nane-character", "nane_character_studio.exe");
-            if (nav(EditorIcon::terrain, "Vegetation Studio"))
-                launch_studio("nane-vegetation", "nane_vegetation_studio.exe");
-            ImGui::Dummy(ImVec2(1, (std::max)(1.0F, ImGui::GetContentRegionAvail().y - 83)));
-            if (nav(EditorIcon::import_asset, "Updates")) updates_open_ = true;
-            ImGui::TextDisabled("Launcher %s", NANE_LAUNCHER_VERSION);
-        });
+    if (catalog_.tick(page_ == Page::updates, output_)) select_engine();
+    if (rows_dirty_) update_rows();
 
-    if (catalog_.window(catalog_open_, updates_open_)) select_engine();
+    const auto& viewport = *ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport.WorkPos);
+    ImGui::SetNextWindowSize(viewport.WorkSize);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_Border));
+    ImGui::Begin("##LauncherRoot", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_MenuBar);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    ImGui::BeginDisabled(shipping_in_progress_);
+    build_header_bar();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {1, 1});
+    const float height = ImGui::GetContentRegionAvail().y - px(23) - 1;
+    if (page_ == Page::projects) {
+        const float width = ImGui::GetContentRegionAvail().x;
+        const float inspector = std::clamp(width * .288f, px(340), px(496));
+        {
+            Pane left("##projects", {width - inspector - 1, height}, canvas);
+            const auto log_height = output_.collapsed ? px(28) : std::clamp(height * .225f, px(85), px(170));
+            {
+                Pane projects("##library", {0, -log_height - 1}, canvas);
+                build_project_list_panel();
+            }
+            output_.draw(log_height);
+        }
+        ImGui::SameLine(0, 1);
+        Pane properties("##inspector", {0, height}, panel);
+        build_inspector_panel();
+    } else {
+        Pane workspace("##catalog", {0, height}, ImGui::GetStyleColorVec4(ImGuiCol_Border));
+        if (catalog_.workspace(page_ == Page::updates, output_)) select_engine();
+    }
+    ImGui::EndDisabled();
+    {
+        Pane statusbar("##status", {0, 0}, strip, 10, 1);
+        ImGui::AlignTextToFramePadding();
+        const bool shipping = shipping_in_progress_;
+        status(shipping ? "Shipping..." : catalog_.busy() || plugins_.busy() ? "Working..." : "Ready",
+               shipping || catalog_.busy() || plugins_.busy() ? warning : good);
+        if (page_ == Page::projects && selected_index_) {
+            next(20);
+            const auto& name = items_[*selected_index_].entry.name;
+            text(name.c_str(), std::min(px(200), ImGui::CalcTextSize(name.c_str()).x));
+            if (ImGui::GetWindowWidth() > px(1020)) {
+                next(24);
+                ImGui::TextDisabled("Double-click a project or press Enter to open it");
+            }
+        }
+        const auto& engine = catalog_.engine_label();
+        right(px(348));
+        ImGui::TextDisabled("Active engine");
+        next(12);
+        text(engine.empty() ? "None selected" : engine.c_str(), px(132));
+        right(px(104));
+        ImGui::TextDisabled("Windows x64");
+    }
+    ImGui::PopStyleVar();
+    ImGui::End();
+    if (action_ != Action::none && !shipping_in_progress_) execute_action(action_);
+    action_ = Action::none;
     plugins_.draw();
     build_create_project_modal();
     build_add_existing_modal();
     build_remove_confirm_modal();
     build_folder_picker_modal();
     build_icon_file_picker_modal();
+    if (!status_message_.empty()) {
+        output_.add(build_message_ ? "Build" : "Launcher", status_message_, status_tone_, build_message_);
+        if (status_tone_ == EditorTone::danger || status_tone_ == EditorTone::warning) output_.collapsed = false;
+        status_message_.clear();
+    }
+    build_message_ = false;
 }
 
 void LauncherApplication::build_header_bar() {
-    using enum launcher_view::Action;
-    bool changed = false;
-    const auto action = launcher_view::toolbar(ui_kit_, items_.size(), search_buffer_, catalog_open_, updates_open_, changed);
-    if (changed) search_lower_ = ascii_lowercase(search_buffer_.data());
+    using namespace desktop;
+    using enum Action;
+    const auto* item = selected_index_ ? &items_[*selected_index_] : nullptr;
+    const bool ready = item && item->inspection.state == ProjectDiskState::ready;
+    const bool directory = item && item->inspection.state != ProjectDiskState::missing_directory;
+    const bool projects = page_ == Page::projects;
+    if (ImGui::BeginMenuBar()) {
+        // Center on the menu line and on the first toolbar glyph below it.
+        const auto cursor = ImGui::GetCursorScreenPos();
+        const float height = ImGui::GetFrameHeight();
+        const float side = ImGui::GetFontSize();
+        const float center = ImGui::GetWindowPos().x + px(24);
+        ImGui::Dummy({center - cursor.x + side * .5F + px(3), height});
+        const float left = center - side * .5F;
+        const float top = cursor.y + (height - side) * .5F;
+        auto& draw = *ImGui::GetWindowDrawList();
+        const auto point = [=](float x, float y) { return ImVec2{left + side*x, top + side*y}; };
+        const auto stem = ImGui::GetColorU32(ImVec4{.125F,.39F,.68F,1});
+        draw.AddRectFilled(point(0,0), point(.3F,1), stem);
+        draw.AddRectFilled(point(.7F,0), point(1,1), stem);
+        draw.AddQuadFilled(point(0,0), point(.35F,0), point(1,1), point(.65F,1),
+                           ImGui::GetColorU32(ImVec4{.61F,.82F,1,1}));
+        if (ImGui::BeginMenu("File")) {
+            if (ImGui::MenuItem("New project...", "Ctrl+N")) action_ = create;
+            if (ImGui::MenuItem("Add existing...", "Ctrl+O")) action_ = add;
+            if (ImGui::MenuItem("Scan folder...")) action_ = scan;
+            if (ImGui::MenuItem("Refresh projects", "F5")) action_ = refresh;
+            ImGui::Separator();
+            if (ImGui::MenuItem("Exit")) running_ = false;
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Project", projects && item)) {
+            project_context_menu();
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Build", projects && ready)) {
+            if (ImGui::MenuItem("Build C++ module", nullptr, false, item->inspection.has_cpp_code)) action_ = compile;
+            if (ImGui::MenuItem("Link game to selected engine")) action_ = bundle;
+            if (ImGui::MenuItem("Ship game...")) action_ = ship;
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Tools")) {
+            if (ImGui::MenuItem("Character Studio")) action_ = character;
+            if (ImGui::MenuItem("Vegetation Studio")) action_ = vegetation;
+            if (ImGui::MenuItem("Icon Utility...", nullptr, false, projects && ready)) action_ = icon_utility;
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Window")) {
+            if (ImGui::MenuItem("Projects", nullptr, projects)) page_ = Page::projects;
+            if (ImGui::MenuItem("Engines & studios", nullptr, page_ == Page::engines)) page_ = Page::engines;
+            if (ImGui::MenuItem("Updates", nullptr, page_ == Page::updates)) page_ = Page::updates;
+            ImGui::Separator();
+            if (ImGui::MenuItem("Output", nullptr, !output_.collapsed)) output_.collapsed = !output_.collapsed;
+            if (ImGui::MenuItem("Project thumbnails", nullptr, grid_view_)) grid_view_ = !grid_view_;
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Help")) {
+            ImGui::TextDisabled("nane Launcher " NANE_LAUNCHER_VERSION);
+            if (ImGui::MenuItem("Check for updates")) page_ = Page::updates;
+            if (ImGui::MenuItem("Copy registry path")) ImGui::SetClipboardText(path_to_utf8_str(registry_file_path_).c_str());
+            ImGui::EndMenu();
+        }
+        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - px(160));
+        if (ImGui::MenuItem("nane Launcher    " NANE_LAUNCHER_VERSION)) page_ = Page::updates;
+        ImGui::EndMenuBar();
+    }
+    if (!shipping_in_progress_ && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+        !ImGui::GetIO().WantTextInput) {
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal)) action_ = create;
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal)) action_ = add;
+        if (ImGui::Shortcut(ImGuiKey_F5, ImGuiInputFlags_RouteGlobal)) action_ = refresh;
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_F, ImGuiInputFlags_RouteGlobal)) {
+            page_ = Page::projects;
+            focus_search_ = true;
+        }
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {1, 1});
+    {
+        Pane tools("##toolbar", {0, px(36)}, bar, 8, 4);
+        if (page_ == Page::projects) {
+            if (tool("New project", Icon::file)) action_ = create;
+            next(1);
+            if (tool("Add existing", Icon::folder)) action_ = add;
+            next(1);
+            if (tool("Scan folder", Icon::search)) action_ = scan;
+            next(8);
+            if (tool("##reload", Icon::refresh)) action_ = refresh;
+            hint("Refresh projects (F5)");
+            next(10);
+            if (tool("Open folder", Icon::folder, directory)) action_ = folder;
+            next(1);
+            if (tool(item && item->entry.pinned ? "Unpin" : "Pin", Icon::pin, item != nullptr)) action_ = pin;
+        } else catalog_.toolbar(page_ == Page::updates);
+        const bool compact = ImGui::GetWindowWidth() < px(1010);
+        right(px(compact ? 84.f : 329.f));
+        if (tool(compact ? "##character" : "Character Studio", Icon::person)) action_ = character;
+        hint("Open Character Studio");
+        next(2);
+        if (tool(compact ? "##vegetation" : "Vegetation Studio", Icon::tree)) action_ = vegetation;
+        hint("Open Vegetation Studio");
+    }
+    {
+        Pane tabs("##pages", {0, px(32)}, {.022f,.022f,.022f,1});
+        if (tab("Projects", page_ == Page::projects, Icon::grid, 32)) page_ = Page::projects;
+        next(1);
+        if (tab("Engines & studios", page_ == Page::engines, Icon::box, 32)) page_ = Page::engines;
+        next(1);
+        if (tab("Updates", page_ == Page::updates, Icon::download, 32)) page_ = Page::updates;
+    }
+    ImGui::PopStyleVar();
+}
+
+void LauncherApplication::project_context_menu() {
+    using enum Action;
+    if (!selected_index_) return;
+    const auto& item = items_[*selected_index_];
+    const bool ready = item.inspection.state == ProjectDiskState::ready;
+    if (ImGui::MenuItem("Open in Editor", "Enter", false, ready)) action_ = editor;
+    if (ImGui::MenuItem("Run game", nullptr, false, ready)) action_ = play;
+    if (ImGui::MenuItem("Open folder", nullptr, false, item.inspection.state != ProjectDiskState::missing_directory))
+        action_ = folder;
+    if (ImGui::MenuItem(item.entry.pinned ? "Unpin" : "Pin")) action_ = pin;
+    ImGui::Separator();
+    if (ImGui::MenuItem("Project settings", nullptr, false, ready)) action_ = settings;
+    if (ImGui::MenuItem("Plugins...", nullptr, false, ready && !plugins_.busy())) action_ = plugins;
+    if (ImGui::MenuItem("Remove from list...")) action_ = remove;
+}
+
+// Registry edits can retire GPU previews and reorder the list. Dispatch after
+// all tables and property panes have finished using this frame's references.
+void LauncherApplication::execute_action(Action action) {
+    using enum Action;
+    if (action == create || action == add || action == scan || action == refresh) page_ = Page::projects;
     switch (action) {
     case create:
         create_modal_error_.clear();
@@ -1271,10 +1477,111 @@ void LauncherApplication::build_header_bar() {
         break;
     case scan: open_folder_picker(FolderPickerTarget::scan_root, projects_root()); break;
     case refresh:
+        catalog_.reload();
         reload_registry_and_cache(false);
+        if (status_tone_ == EditorTone::danger && !status_message_.empty()) break;
         status_message_ = "Refreshed project list.";
         status_tone_ = EditorTone::info;
         break;
+    case character: launch_studio("nane-character", "nane_character_studio.exe"); break;
+    case vegetation: launch_studio("nane-vegetation", "nane_vegetation_studio.exe"); break;
+    default: break;
+    }
+    if (!selected_index_ || *selected_index_ >= items_.size()) return;
+    const auto idx = *selected_index_;
+    const auto& selected = items_[idx];
+    const auto& dir = selected.entry.project_directory;
+    switch (action) {
+    case pin:
+        if (registry_.set_pinned(dir, !selected.entry.pinned)) {
+            save_registry();
+            refresh_cached_inspections();
+            reveal_selection_ = true;
+        }
+        return;
+    case folder:
+        if (!open_directory_in_file_explorer(dir, status_message_)) status_tone_ = EditorTone::danger;
+        return;
+    case remove:
+        pending_remove_index_ = idx;
+        open_remove_confirm_requested_ = true;
+        return;
+    case initialize: {
+        std::string err;
+        if (initialize_manifest_for_existing_directory(dir, selected.entry.name, err) &&
+            registry_.register_project_directory(dir, err, false)) {
+            status_message_ = "Initialized project manifest.";
+            status_tone_ = EditorTone::success;
+            save_registry();
+            refresh_cached_inspections();
+        } else {
+            status_message_ = "Manifest init failed: " + err;
+            status_tone_ = EditorTone::danger;
+        }
+        return;
+    }
+    default: break;
+    }
+    if (selected.inspection.state != ProjectDiskState::ready) return;
+    switch (action) {
+    case editor: launch_project_in_editor(idx); break;
+    case play: launch_project_in_runtime(idx); break;
+    case plugins: plugins_.open({dir, active_bin("nane")}); break;
+    case team:
+        try {
+            const auto bin = active_bin("nane");
+            const auto& root = selected.entry.project_directory;
+            const auto packages = plugins::resolve(plugins::read_project(root), bin);
+            if (bin.empty() || !std::filesystem::is_regular_file(bin / "nane_board.exe") ||
+                !packages.contains("team") || !packages.at("team").value("standard", false))
+                throw std::runtime_error("Choose an engine with the standard Team plugin.");
+            if (!packages.at("team").value("enabled", false))
+                throw std::runtime_error("Enable Team on the Plugins tab.");
+            std::string error;
+            const std::array<std::string,2> args{"--project",selected.directory_utf8};
+            if (!launch_detached_executable(bin / "nane_board.exe", args, root, error))
+                throw std::runtime_error(error);
+            status_message_ = "Opened Team board for " + selected.entry.name;
+            status_tone_ = EditorTone::info;
+        } catch (const std::exception& e) {
+            status_message_ = e.what();
+            status_tone_ = EditorTone::warning;
+        }
+        break;
+    case ship:
+        ship_project_directory_ = dir;
+        open_folder_picker(FolderPickerTarget::ship_output, dir.parent_path().parent_path());
+        break;
+    case bundle: build_message_ = true; bundle_selected_project_runtime(); break;
+    case compile: build_message_ = true; compile_selected_project_game_module(); break;
+    case change_icon: open_icon_file_picker(dir); break;
+    case reset_icon: reset_selected_project_icon(); break;
+    case icon_utility: launch_icon_tool_for_selected_project(); break;
+    case settings: inspector_ = Inspector::settings; break;
+    case set_startup:
+    case save_manifest: {
+        auto updated = selected.inspection.manifest;
+        if (action == set_startup) {
+            updated.startup_scene = pending_scene_;
+        } else {
+            updated.name = edit_name_buffer_.data();
+            updated.description = edit_description_buffer_.data();
+            if (!edit_startup_scene_.empty()) updated.startup_scene = edit_startup_scene_;
+        }
+        std::string err;
+        if (save_project_manifest(updated, dir / project_manifest_filename, err) &&
+            registry_.register_project_directory(dir, err, false)) {
+            status_message_ = action == set_startup ? "Startup scene set to " + pending_scene_ + "." :
+                                                      "Saved project.naneproject.json.";
+            status_tone_ = EditorTone::success;
+            save_registry();
+            refresh_cached_inspections();
+        } else {
+            status_message_ = "Failed to save manifest: " + err;
+            status_tone_ = EditorTone::danger;
+        }
+        break;
+    }
     default: break;
     }
 }
@@ -1290,314 +1597,6 @@ launcher_view::Card LauncherApplication::card_data(const CachedProjectItem& item
         item.cover.valid() ? item.cover.imgui_id() : ImTextureID{}, item.cover_aspect};
 }
 
-void LauncherApplication::build_project_list_panel() {
-    if (!launcher_view::list_header(ui_kit_, filter_tab_, items_.empty())) return;
-    ImGui::SameLine();
-    if (ui_kit_.icon_button("List", EditorIcon::list, "List view", EditorButtonStyle::quiet, true, !grid_view_))
-        grid_view_ = false;
-    ImGui::SameLine();
-    if (ui_kit_.icon_button("Grid", EditorIcon::grid, "Grid view", EditorButtonStyle::quiet, true, grid_view_))
-        grid_view_ = true;
-    if (!ImGui::BeginChild("##ProjectCardsScroll")) {
-        ImGui::EndChild();
-        return;
-    }
-
-    const float width = ImGui::GetContentRegionAvail().x;
-    const bool two_columns = grid_view_ && width >= 350;
-    const float tile_width = two_columns ? (width - ImGui::GetStyle().ItemSpacing.x) * 0.5F : width;
-    std::size_t visible_count = 0U;
-    std::optional<std::size_t> deferred_editor_launch;
-    std::optional<std::size_t> deferred_runtime_launch;
-    std::optional<std::pair<std::size_t, bool>> deferred_pin_toggle;
-
-    for (std::size_t i = 0U; i < items_.size(); ++i) {
-        const CachedProjectItem& item = items_[i];
-        const bool is_ready = item.inspection.state == ProjectDiskState::ready;
-
-        if (filter_tab_ == FilterTab::pinned && !item.entry.pinned) {
-            continue;
-        }
-        if (filter_tab_ == FilterTab::ready && !is_ready) {
-            continue;
-        }
-        if (filter_tab_ == FilterTab::missing && is_ready) {
-            continue;
-        }
-        if (!search_lower_.empty() &&
-            item.search_haystack_lower.find(search_lower_) == std::string::npos) {
-            continue;
-        }
-        if (two_columns && (visible_count % 2) != 0) ImGui::SameLine();
-        ++visible_count;
-
-        ImGui::PushID(static_cast<int>(i));
-        const auto action = launcher_view::card(ui_kit_, card_data(item), selected_index_ == i,
-            shipping_in_progress_, grid_view_ ? tile_width : 0.0F);
-        using enum launcher_view::Action;
-        if (action == select || action == editor || action == play) {
-            selected_index_ = i;
-            sync_inspector_from_selection();
-        }
-        if (action == editor) deferred_editor_launch = i;
-        if (action == play) deferred_runtime_launch = i;
-        if (action == pin) deferred_pin_toggle = std::pair{i, !item.entry.pinned};
-        if (action == folder && !open_directory_in_file_explorer(item.entry.project_directory, status_message_))
-            status_tone_ = EditorTone::danger;
-        ImGui::PopID();
-    }
-
-    if (visible_count == 0U) {
-        ui_kit_.empty_state(
-            EditorIcon::search,
-            "No matching projects",
-            "Clear the search filter or switch filter tabs.");
-    }
-
-    ImGui::EndChild();
-
-    if (deferred_pin_toggle) {
-        const auto [idx, new_pin] = *deferred_pin_toggle;
-        if (idx < items_.size()) {
-            const std::filesystem::path dir =
-                items_[idx].entry.project_directory;
-            if (registry_.set_pinned(dir, new_pin)) {
-                save_registry();
-                refresh_cached_inspections();
-            }
-        }
-    }
-    if (deferred_editor_launch) {
-        launch_project_in_editor(*deferred_editor_launch);
-    }
-    if (deferred_runtime_launch) {
-        launch_project_in_runtime(*deferred_runtime_launch);
-    }
-}
-
-void LauncherApplication::build_inspector_panel() {
-    if (!launcher_view::details_header(ui_kit_, selected_index_ && *selected_index_ < items_.size())) return;
-    const std::size_t idx = *selected_index_;
-    const CachedProjectItem& selected = items_[idx];
-    const auto card = card_data(selected);
-    const bool is_ready = card.ready;
-    launcher_view::overview(ui_kit_, card, selected.entry.last_opened_utc.c_str());
-
-    switch (launcher_view::launch_buttons(ui_kit_, is_ready, card.has_directory)) {
-    case launcher_view::Action::editor: launch_project_in_editor(idx); return;
-    case launcher_view::Action::play: launch_project_in_runtime(idx); return;
-    case launcher_view::Action::folder:
-        if (!open_directory_in_file_explorer(selected.entry.project_directory, status_message_))
-            status_tone_ = EditorTone::danger;
-        break;
-    case launcher_view::Action::remove:
-        pending_remove_index_ = idx;
-        open_remove_confirm_requested_ = true;
-        break;
-    default: break;
-    }
-
-    if (is_ready && ui_kit_.action_button("TeamBoard", EditorIcon::list, "Team board",
-            EditorButtonStyle::secondary, true, false, {-1, 0})) {
-        try {
-            const auto bin = active_bin("nane");
-            const auto& root = selected.entry.project_directory;
-            const auto packages = plugins::resolve(plugins::read_project(root), bin);
-            if (bin.empty() || !std::filesystem::is_regular_file(bin / "nane_board.exe") ||
-                !packages.contains("team") || !packages.at("team").value("standard", false))
-                throw std::runtime_error("Choose an engine with the standard Team plugin.");
-            if (!packages.at("team").value("enabled", false))
-                throw std::runtime_error("Enable Team in Project settings, scenes & plugins.");
-            std::string error;
-            const std::array<std::string,2> args{"--project",selected.directory_utf8};
-            if (!launch_detached_executable(bin / "nane_board.exe", args, root, error))
-                throw std::runtime_error(error);
-            status_message_ = "Opened Team board for " + selected.entry.name;
-            status_tone_ = EditorTone::info;
-        } catch (const std::exception& e) {
-            status_message_ = e.what();
-            status_tone_ = EditorTone::warning;
-        }
-    }
-    if (ImGui::CollapsingHeader("Launch options"))
-        launcher_view::launch_options(ui_kit_, launch_resolution_preset_, launch_validation_mode_);
-    if (is_ready && ImGui::CollapsingHeader("Build & ship")) {
-        if (ui_kit_.action_button(
-                "InspectorShipGame", EditorIcon::external_window, "Ship game...",
-                EditorButtonStyle::secondary, true, false, ImVec2(-1.0F, 0.0F))) {
-            ship_project_directory_ = selected.entry.project_directory;
-            open_folder_picker(FolderPickerTarget::ship_output,
-                selected.entry.project_directory.parent_path().parent_path());
-        }
-        ImGui::TextWrapped("Export a Release game to a new folder. No source code, debug files or source textures.");
-        ImGui::Spacing();
-        if (ui_kit_.action_button(
-                "InspectorBundleGame",
-                EditorIcon::cube,
-                "Link game to selected engine",
-                EditorButtonStyle::secondary,
-                true,
-                false,
-                ImVec2(-1.0F, 0.0F))) {
-            bundle_selected_project_runtime();
-            return;
-        }
-        if (selected.inspection.has_cpp_code) {
-            if (ui_kit_.action_button(
-                    "InspectorCompileModule",
-                    EditorIcon::cube,
-                    "Build C++ module",
-                    EditorButtonStyle::secondary,
-                    true,
-                    false,
-                    ImVec2(-1.0F, 0.0F))) {
-                compile_selected_project_game_module();
-                return;
-            }
-        }
-        ImGui::Spacing();
-    }
-    if (!is_ready && !selected.inspection.diagnostic.empty()) {
-        ImGui::Spacing();
-        ui_kit_.status_text(
-            selected.inspection.diagnostic.c_str(),
-            EditorTone::danger);
-        if (selected.inspection.state == ProjectDiskState::missing_manifest) {
-            ImGui::Spacing();
-            if (ui_kit_.action_button(
-                    "InitMissingManifest",
-                    EditorIcon::save,
-                    "Initialize project.naneproject.json",
-                    EditorButtonStyle::primary)) {
-                std::string err;
-                if (initialize_manifest_for_existing_directory(
-                        selected.entry.project_directory,
-                        selected.entry.name,
-                        err) &&
-                    registry_.register_project_directory(
-                        selected.entry.project_directory, err, false)) {
-                    save_registry();
-                    refresh_cached_inspections();
-                    status_message_ = "Initialized project manifest.";
-                    status_tone_ = EditorTone::success;
-                    return;
-                }
-                status_message_ = "Manifest init failed: " + err;
-                status_tone_ = EditorTone::danger;
-            }
-        }
-    }
-
-    if (is_ready && ImGui::CollapsingHeader("Project settings, scenes & plugins")) {
-        if (ui_kit_.action_button("ProjectPlugins", EditorIcon::cube, "Plugins...",
-                EditorButtonStyle::secondary, !plugins_.busy(), false, ImVec2(-1.f, 0.f))) {
-            plugins_.open({selected.entry.project_directory, active_bin("nane")});
-        }
-        ImGui::Spacing();
-        if (launcher_view::manifest_settings(ui_kit_, edit_name_buffer_, edit_description_buffer_,
-                edit_startup_scene_, selected.inspection.scene_relative_paths)) {
-            ProjectManifest updated = selected.inspection.manifest;
-            updated.name = edit_name_buffer_.data();
-            updated.description = edit_description_buffer_.data();
-            if (!edit_startup_scene_.empty()) {
-                updated.startup_scene = edit_startup_scene_;
-            }
-            std::string err;
-            const std::filesystem::path manifest_file =
-                selected.entry.project_directory / project_manifest_filename;
-            if (save_project_manifest(updated, manifest_file, err) &&
-                registry_.register_project_directory(
-                    selected.entry.project_directory, err, false)) {
-                save_registry();
-                refresh_cached_inspections();
-                status_message_ = "Saved project.naneproject.json.";
-                status_tone_ = EditorTone::success;
-                return;
-            }
-            status_message_ = "Failed to save manifest: " + err;
-            status_tone_ = EditorTone::danger;
-        }
-
-        if (const auto* scene = launcher_view::scene_list(ui_kit_, selected.inspection.scene_relative_paths,
-                selected.inspection.manifest.startup_scene)) {
-            ProjectManifest updated = selected.inspection.manifest;
-            updated.startup_scene = *scene;
-            std::string err;
-            if (save_project_manifest(updated, selected.entry.project_directory / project_manifest_filename, err) &&
-                registry_.register_project_directory(selected.entry.project_directory, err, false)) {
-                status_message_ = "Startup scene set to " + *scene + ".";
-                status_tone_ = EditorTone::success;
-                save_registry();
-                refresh_cached_inspections();
-                return;
-            }
-            status_message_ = err;
-            status_tone_ = EditorTone::danger;
-        }
-
-    }
-    if (is_ready && ImGui::CollapsingHeader("Game files & icon")) {
-        if (selected.icon_preview.valid()) {
-            ImGui::Image(
-                selected.icon_preview.imgui_id(),
-                ImVec2(64.0F, 64.0F),
-                ImVec2(0.0F, 0.0F),
-                ImVec2(1.0F, 1.0F));
-            ImGui::SameLine(0.0F, 12.0F);
-        }
-        ImGui::BeginGroup();
-        ImGui::Text(
-            "Executable: %s",
-            selected.inspection.manifest.executable.c_str());
-        ui_kit_.badge(selected.inspection.engine_dll_exists ? "LOCAL ENGINE" : "SHARED ENGINE",
-                      EditorTone::success);
-        ImGui::SameLine(0.0F, 6.0F);
-        ImGui::TextDisabled("%s", selected.inspection.engine_dll_exists
-            ? "Project DLL override" : "Selected installation");
-        ImGui::TextDisabled(
-            "Icon: %s (%s)",
-            selected.inspection.manifest.icon_path.c_str(),
-            selected.inspection.icon_exists ? "ok" : "missing");
-        if (!selected.inspection.manifest.game_module.empty() ||
-            selected.inspection.has_cpp_code) {
-            ImGui::TextDisabled(
-                "Game Module: %s (%s)",
-                selected.inspection.manifest.game_module.empty()
-                    ? "CMakeLists.txt"
-                    : selected.inspection.manifest.game_module.c_str(),
-                selected.inspection.game_module_built ? "built" : "not built");
-        }
-        ImGui::EndGroup();
-
-        ImGui::Spacing();
-        if (ui_kit_.action_button(
-                "InspectorChangeIcon",
-                EditorIcon::save,
-                "Change Icon...",
-                EditorButtonStyle::secondary)) {
-            open_icon_file_picker(selected.entry.project_directory);
-        }
-        ImGui::SameLine(0.0F, 6.0F);
-        if (ui_kit_.action_button(
-                "InspectorResetIcon",
-                EditorIcon::revert,
-                "Reset Default",
-                EditorButtonStyle::quiet)) {
-            reset_selected_project_icon();
-            return;
-        }
-        ImGui::SameLine(0.0F, 6.0F);
-        if (ui_kit_.action_button(
-                "InspectorIconUtility",
-                EditorIcon::external_window,
-                "Icon Utility...",
-                EditorButtonStyle::quiet)) {
-            launch_icon_tool_for_selected_project();
-        }
-    }
-
-
-}
 
 void LauncherApplication::build_create_project_modal() {
     if (open_create_modal_requested_) {
@@ -1613,7 +1612,7 @@ void LauncherApplication::build_create_project_modal() {
         return;
     }
 
-    ui_kit_.section_header(EditorIcon::cube, "Project Template");
+    ImGui::SeparatorText("Project template");
     const std::array<ProjectTemplateKind, 3U> templates{
         ProjectTemplateKind::standard,
         ProjectTemplateKind::empty,
@@ -1621,49 +1620,14 @@ void LauncherApplication::build_create_project_modal() {
     };
     for (std::size_t t = 0U; t < templates.size(); ++t) {
         const ProjectTemplateKind kind = templates[t];
-        const bool chosen = create_template_ == kind;
-        ImGui::PushID(static_cast<int>(t));
-        const ImVec4 bg = chosen
-            ? ImVec4(0.15F, 0.22F, 0.31F, 1.0F)
-            : ImVec4(0.08F, 0.09F, 0.11F, 1.0F);
-        const ImVec4 border = chosen
-            ? EditorUiKit::color(EditorTone::primary)
-            : EditorUiKit::border_color();
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
-        ImGui::PushStyleColor(ImGuiCol_Border, border);
-        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 5.0F);
-        if (ImGui::BeginChild(
-                "##TplCard",
-                ImVec2(580.0F, 64.0F),
-                ImGuiChildFlags_Borders)) {
-            const ImVec2 rect_min = ImGui::GetWindowPos();
-            const ImVec2 rect_sz = ImGui::GetWindowSize();
-            if (ImGui::RadioButton(
-                    project_template_display_name(kind), chosen)) {
-                create_template_ = kind;
-            }
-            ImGui::SameLine(0.0F, 8.0F);
-            ui_kit_.badge(
-                std::string(to_token(kind)).c_str(),
-                chosen ? EditorTone::primary : EditorTone::neutral);
-            ImGui::TextWrapped("%s", project_template_description(kind));
-            if (ImGui::IsMouseHoveringRect(
-                    rect_min,
-                    ImVec2(rect_min.x + rect_sz.x, rect_min.y + rect_sz.y)) &&
-                ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                create_template_ = kind;
-            }
-        }
-        ImGui::EndChild();
-        ImGui::PopStyleVar();
-        ImGui::PopStyleColor(2);
-        ImGui::PopID();
+        if (t) ImGui::SameLine(0, 14);
+        if (ImGui::RadioButton(project_template_display_name(kind), create_template_ == kind))
+            create_template_ = kind;
     }
-
-    ImGui::Spacing();
-    ui_kit_.section_header(EditorIcon::folder, "Identity & Location");
-    if (ui_kit_.begin_property_grid("##CreateProjGrid")) {
-        ui_kit_.property_row("Project Name");
+    ImGui::TextWrapped("%s", project_template_description(create_template_));
+    ImGui::SeparatorText("Identity and location");
+    {
+        desktop::property("Project name");
         ImGui::SetNextItemWidth(-1.0F);
         if (ImGui::InputText(
                 "##CreateName",
@@ -1676,7 +1640,7 @@ void LauncherApplication::build_create_project_modal() {
             }
         }
 
-        ui_kit_.property_row("Folder Name");
+        desktop::property("Folder Name");
         ImGui::SetNextItemWidth(-1.0F);
         if (ImGui::InputText(
                 "##CreateFolder",
@@ -1686,7 +1650,7 @@ void LauncherApplication::build_create_project_modal() {
                 create_folder_buffer_[0] != '\0';
         }
 
-        ui_kit_.property_row("Parent Folder");
+        desktop::property("Parent Folder");
         ImGui::SetNextItemWidth(-96.0F);
         ImGui::InputText(
             "##CreateLocation",
@@ -1699,13 +1663,12 @@ void LauncherApplication::build_create_project_modal() {
                 path_from_utf8_str(create_location_buffer_.data()));
         }
 
-        ui_kit_.property_row("Description");
+        desktop::property("Description");
         ImGui::SetNextItemWidth(-1.0F);
         ImGui::InputText(
             "##CreateDesc",
             create_description_buffer_.data(),
             create_description_buffer_.size());
-        ui_kit_.end_property_grid();
     }
 
     const std::filesystem::path preview_target =
@@ -1732,11 +1695,7 @@ void LauncherApplication::build_create_project_modal() {
     ImGui::Separator();
     ImGui::Spacing();
 
-    if (ui_kit_.action_button(
-            "ConfirmCreateBtn",
-            EditorIcon::add,
-            "Create Project",
-            EditorButtonStyle::primary)) {
+    if (desktop::button("Create Project", desktop::Icon::add, 0, desktop::Face::primary)) {
         CreateProjectResult created{};
         std::string err;
         if (!create_project_on_disk(
@@ -1830,11 +1789,8 @@ void LauncherApplication::build_add_existing_modal() {
 
     if (existing_dir_buffer_[0] != '\0') {
         ImGui::Spacing();
-        ui_kit_.badge(
-            project_disk_state_label(existing_preview_.state),
-            existing_preview_.state == ProjectDiskState::ready
-                ? EditorTone::success
-                : EditorTone::warning);
+        desktop::status(project_disk_state_label(existing_preview_.state),
+            existing_preview_.state == ProjectDiskState::ready ? desktop::good : desktop::warning);
         if (existing_preview_.state == ProjectDiskState::ready) {
             ImGui::SameLine(0.0F, 8.0F);
             ImGui::Text(
@@ -1869,11 +1825,7 @@ void LauncherApplication::build_add_existing_modal() {
     ImGui::Separator();
     ImGui::Spacing();
 
-    if (ui_kit_.action_button(
-            "ConfirmRegisterBtn",
-            EditorIcon::add,
-            "Register Project",
-            EditorButtonStyle::primary)) {
+    if (desktop::button("Register Project", desktop::Icon::add, 0, desktop::Face::primary)) {
         const std::filesystem::path candidate =
             path_from_utf8_str(existing_dir_buffer_.data());
         std::string err;
@@ -1934,11 +1886,7 @@ void LauncherApplication::build_remove_confirm_modal() {
         EditorTone::info);
     ImGui::Spacing();
 
-    if (ui_kit_.action_button(
-            "ConfirmRemoveRegistry",
-            EditorIcon::revert,
-            "Remove from List",
-            EditorButtonStyle::danger)) {
+    if (desktop::button("Remove from List", desktop::Icon::clear)) {
         const std::filesystem::path dir = target.entry.project_directory;
         const std::string removed_name = target.entry.name;
         pending_remove_index_.reset();
@@ -2121,11 +2069,9 @@ void LauncherApplication::build_folder_picker_modal() {
     }
 
     ImGui::Spacing();
-    if (ui_kit_.action_button(
-            "SelectThisFolderBtn",
-            EditorIcon::folder,
+    if (desktop::button(
             folder_picker_target_ == FolderPickerTarget::ship_output ? "Ship Here" : "Select Current Folder",
-            EditorButtonStyle::primary)) {
+            desktop::Icon::folder, 0, desktop::Face::primary)) {
         if (folder_picker_target_ == FolderPickerTarget::ship_output) {
             ship_selected_project(folder_picker_current_);
         } else if (folder_picker_target_ == FolderPickerTarget::create_parent) {
@@ -2338,6 +2284,7 @@ void LauncherApplication::ship_selected_project(
             }
         });
     }
+    build_message_ = true;
     status_message_ = "Shipping Release game to " + path_to_utf8_str(destination) + "...";
     status_tone_ = EditorTone::primary;
     shipping_in_progress_ = true;
@@ -2357,6 +2304,7 @@ void LauncherApplication::poll_shipping_result() {
         completion = std::move(shipping_completion_);
         shipping_completion_.reset();
     }
+    build_message_ = true;
     shipping_in_progress_ = false;
     if (completion->success) {
         status_message_ = "Shipped game: " + path_to_utf8_str(completion->result.executable_path);

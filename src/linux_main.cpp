@@ -538,7 +538,8 @@ int gui(bool smoke, const std::string &screenshot, bool show_catalog) {
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::GetIO().ConfigDpiScaleFonts = true;
     EditorUiKit kit;
-    kit.initialize();
+    kit.initialize(16.F);
+    kit.use_desktop_style();
     if (!ImGui_ImplSDL3_InitForSDLRenderer(window.get(), renderer.get()))
         throw std::runtime_error("SDL input initialization failed.");
     struct Input {

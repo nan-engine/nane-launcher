@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(nane_launcher VERSION 0.1.8 LANGUAGES C CXX)
+project(nane_launcher VERSION 0.1.9 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(FetchContent)
@@ -17,6 +17,7 @@ if(WIN32)
         message(FATAL_ERROR "Set NaneTools_DIR to a Release NaneTools SDK with standard plugin support")
     endif()
     add_executable(nane_launcher src/launcher_main.cpp src/launcher_application.cpp src/plugin_commands.cpp
+        src/desktop_ui.cpp src/catalog_workspace.cpp src/project_workspace.cpp
         ${common} resources/nane_launcher.rc)
     configure_file(resources/plugins.json "${CMAKE_BINARY_DIR}/bin/resources/plugins.json" COPYONLY)
     install(FILES resources/plugins.json DESTINATION resources COMPONENT Launcher)
@@ -69,19 +70,19 @@ add_custom_command(TARGET nane_launcher POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/resources/DejaVuSans.ttf" "$<TARGET_FILE_DIR:nane_launcher>/resources/DejaVuSans.ttf")
 install(FILES resources/DejaVuSans.ttf DESTINATION resources)
 install(FILES resources/notices/DejaVu.txt DESTINATION LICENSES)
-find_package(NaneUiKit 1 CONFIG QUIET HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../nane-ui-kit" "${NaneTools_DIR}/../ui-kit")
+find_package(NaneUiKit 1.1 CONFIG QUIET HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../nane-ui-kit" "${NaneTools_DIR}/../ui-kit")
 if(NOT NaneUiKit_FOUND)
     include(FetchContent)
     if(POLICY CMP0135)
         cmake_policy(SET CMP0135 NEW)
     endif()
-    # Nane UI Kit 1.0.0 for standalone checkouts and older SDKs.
+    # Nane UI Kit 1.1.0 for standalone checkouts and older SDKs.
     FetchContent_Declare(nane_ui_kit
-        URL https://codeload.github.com/nan-engine/nane-ui-kit/tar.gz/81d5276d1709fe277480b0b9f2d7f3b3a03c6ed8
-        URL_HASH SHA256=689392c0d490d5bedfa09cad7359563f18cd2f0a07c98a43bd1d985af4c77575)
+        URL https://codeload.github.com/nan-engine/nane-ui-kit/tar.gz/2790c70c5730597f67d848c2c367199ac4b3575a
+        URL_HASH SHA256=49fc276db6aaf98b068958762161337b1eb104ae363d21dcd385a6c416a60d7b)
     FetchContent_MakeAvailable(nane_ui_kit)
     set(NaneUiKit_DIR "${nane_ui_kit_SOURCE_DIR}")
-    find_package(NaneUiKit 1 CONFIG REQUIRED NO_DEFAULT_PATH)
+    find_package(NaneUiKit 1.1 CONFIG REQUIRED NO_DEFAULT_PATH)
 endif()
 target_link_libraries(nane_launcher PRIVATE miniz nane::ui_kit)
 # A newer local kit must take precedence over any compatibility headers in the SDK.

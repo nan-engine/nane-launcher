@@ -88,6 +88,16 @@ bool ReleasePicker::poll() {
     }
     return false;
 }
+void ReleasePicker::install_selected(bool launcher) {
+    if (busy() || selected_ >= versions_.size()) return;
+    status_ = "Downloading and verifying the release...";
+    install_ = std::async(std::launch::async, [launcher, release = versions_[selected_]] {
+        if (!launcher)
+            return releases::install_engine(release);
+        releases::prepare_update(release);
+        return std::string("Restarting...");
+    });
+}
 void ReleasePicker::draw(bool launcher) {
     ImGui::BeginDisabled(busy());
     if (ImGui::Button("Refresh releases"))
@@ -102,13 +112,7 @@ void ReleasePicker::draw(bool launcher) {
     }
     ImGui::BeginDisabled(versions_.empty() || busy());
     if (ImGui::Button(launcher ? "Install and restart" : "Download and use")) {
-        status_ = "Downloading and verifying the release...";
-        install_ = std::async(std::launch::async, [launcher, release = versions_[selected_]] {
-            if (!launcher)
-                return releases::install_engine(release);
-            releases::prepare_update(release);
-            return std::string("Restarting...");
-        });
+        install_selected(launcher);
     }
     ImGui::EndDisabled();
     ImGui::EndDisabled();
@@ -119,46 +123,63 @@ Panel::Panel() { reload(); }
 void Panel::reload() {
     try {
         data_ = read_state();
+#ifdef _WIN32
+        read_installations();
+#endif
     } catch (const std::exception &e) {
         message_ = e.what();
     }
 }
-bool Panel::window(bool &open, bool &updates_open) {
+void Panel::refresh_tags() {
+    if (busy()) return;
+    const auto *product = &products[product_];
+    progress_ = "Reading tags from GitHub...";
+    job_ = std::async(std::launch::async, [product] {
+        auto list = catalog::tags(*product);
+        return Result{list, list.empty() ? "No published tags."
+                                         : std::to_string(list.size()) + " available tag(s)."};
+    });
+}
+
+void Panel::install_tag() {
+    if (busy() || tag_ < 0 || static_cast<size_t>(tag_) >= tags_.size()) return;
+    const auto *product = &products[product_];
+    constexpr const char *names[]{"Release", "Debug", "ASan"};
+    std::vector<std::string> cfg;
+    if (product_ == 0) {
+        for (int i = 0; i < 3; ++i)
+            if (configs_[i])
+                cfg.emplace_back(names[i]);
+    } else
+        cfg.emplace_back("Release");
+    progress_ = "Starting installation...";
+    job_ = std::async(std::launch::async, [this, product, tag = tags_[tag_], cfg] {
+        auto status = install(*product, tag, cfg, [this](const std::string &s) {
+            std::lock_guard lock(mutex_);
+            progress_ = s;
+        });
+        return Result{{}, status};
+    });
+}
+
+bool Panel::poll(bool updates_open) {
     if (updates_.poll()) {
         SDL_Event quit{};
         quit.type = SDL_EVENT_QUIT;
         SDL_PushEvent(&quit);
     }
-    if (updates_open) {
-        if (!showing_updates_) {
-            updates_.refresh(true);
-            previous_update_error_.clear();
-            if (const auto *base = SDL_GetBasePath()) {
-                std::ifstream log(from_utf8(base) / ".nane-update-error.txt");
-                std::getline(log, previous_update_error_);
-            }
+    if (updates_open && !showing_updates_) {
+        updates_.refresh(true);
+        previous_update_error_.clear();
+        if (const auto *base = SDL_GetBasePath()) {
+            std::ifstream log(from_utf8(base) / ".nane-update-error.txt");
+            std::getline(log, previous_update_error_);
         }
-        ImGui::SetNextWindowSize({520, 220}, ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Launcher updates", &updates_open)) {
-            ImGui::Text("Installed version: %s  /  %s", NANE_LAUNCHER_VERSION, releases::platform);
-            if (!previous_update_error_.empty())
-                ImGui::TextWrapped("%s", previous_update_error_.c_str());
-            updates_.draw(true);
-        }
-        ImGui::End();
     }
     showing_updates_ = updates_open;
     const bool installed = engines_.poll();
     if (installed)
         reload();
-    if (!open)
-        return installed;
-    ImGui::SetNextWindowSize({710, 470}, ImGuiCond_FirstUseEver);
-    bool changed = ImGui::Begin("Engines and studios", &open) && draw();
-    ImGui::End();
-    return changed || installed;
-}
-bool Panel::draw() {
     bool changed = false;
     if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
@@ -175,6 +196,30 @@ bool Panel::draw() {
             message_ = e.what();
         }
     }
+    return installed || changed;
+}
+
+bool Panel::window(bool &open, bool &updates_open) {
+    const bool installed = poll(updates_open);
+    if (updates_open) {
+        ImGui::SetNextWindowSize({520, 220}, ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Launcher updates", &updates_open)) {
+            ImGui::Text("Installed version: %s  /  %s", NANE_LAUNCHER_VERSION, releases::platform);
+            if (!previous_update_error_.empty())
+                ImGui::TextWrapped("%s", previous_update_error_.c_str());
+            updates_.draw(true);
+        }
+        ImGui::End();
+    }
+    if (!open)
+        return installed;
+    ImGui::SetNextWindowSize({710, 470}, ImGuiCond_FirstUseEver);
+    bool changed = ImGui::Begin("Engines and studios", &open) && draw();
+    ImGui::End();
+    return changed || installed;
+}
+bool Panel::draw() {
+    bool changed = false;
     const bool busy = job_.valid();
     ImGui::SeparatorText("Repository");
     ImGui::BeginDisabled(busy);
@@ -200,12 +245,7 @@ bool Panel::draw() {
         engines_.draw(false);
     } else {
         if (ImGui::Button("Refresh tags")) {
-            progress_ = "Reading tags from GitHub...";
-            job_ = std::async(std::launch::async, [product] {
-                auto list = catalog::tags(*product);
-                return Result{list, list.empty() ? "No published tags."
-                                                 : std::to_string(list.size()) + " available tag(s)."};
-            });
+            refresh_tags();
         }
         ImGui::SameLine();
         if (ImGui::BeginCombo("Git tag", tags_.empty() ? "Select a tag" : tags_[tag_].name.c_str())) {
@@ -225,21 +265,7 @@ bool Panel::draw() {
 #endif
         ImGui::BeginDisabled(tags_.empty());
         if (ImGui::Button("Install selected tag")) {
-            std::vector<std::string> cfg;
-            if (product_ == 0) {
-                for (int i = 0; i < 3; ++i)
-                    if (configs_[i])
-                        cfg.emplace_back(names[i]);
-            } else
-                cfg.emplace_back("Release");
-            progress_ = "Starting installation...";
-            job_ = std::async(std::launch::async, [this, product, tag = tags_[tag_], cfg] {
-                auto status = install(*product, tag, cfg, [this](const std::string &s) {
-                    std::lock_guard lock(mutex_);
-                    progress_ = s;
-                });
-                return Result{{}, status};
-            });
+            install_tag();
         }
         ImGui::EndDisabled();
     }

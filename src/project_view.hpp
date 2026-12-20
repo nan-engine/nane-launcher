@@ -24,6 +24,7 @@ enum class Action {
     vegetation,
     remove,
     save_manifest,
+    settings, plugins, team, ship, bundle, compile, initialize, change_icon, reset_icon, icon_utility,
     set_startup
 };
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gui_window.hpp"
+#include "desktop_ui.hpp"
 #include "catalog_panel.hpp"
 #include "plugin_panel.hpp"
 #include "project_view.hpp"
@@ -25,6 +26,7 @@
 namespace nane {
 
 struct LauncherCliOptions {
+    bool show_engines = false;
     bool show_help = false;
     bool cli_list = false;
     bool cli_create = false;
@@ -47,8 +49,8 @@ struct LauncherCliOptions {
     std::string ship_output_directory{};
     std::string icon_source_path{};
 
-    std::uint32_t width = 1380U;
-    std::uint32_t height = 840U;
+    std::uint32_t width = 1440U;
+    std::uint32_t height = 860U;
     bool validation = NANE_VALIDATION_DEFAULT != 0;
     std::uint32_t smoke_frames = 0U;
 };
@@ -68,6 +70,9 @@ public:
     [[nodiscard]] int run(int argc, char** argv);
 
 private:
+    enum class Page { projects, engines, updates };
+    enum class Inspector { project, scenes, plugins, files, settings };
+    using Action = launcher_view::Action;
     using FilterTab = launcher_view::FilterTab;
 
     enum class FolderPickerTarget : std::uint8_t {
@@ -83,6 +88,9 @@ private:
         ProjectInspection inspection{};
         std::string directory_utf8{};
         std::string search_haystack_lower{};
+        std::string opened, scene_name, name_lower;
+        const char* type() const;
+        const char* state() const;
         RenderPreview icon_preview{};
         RenderPreview cover{};
         float cover_aspect = 1.0F;
@@ -120,6 +128,12 @@ private:
 
     void build_ui();
     void build_header_bar();
+    void execute_action(Action action);
+    void project_context_menu();
+    void select_project(std::size_t index);
+    void update_rows();
+    void build_project_table();
+    void build_project_properties(const CachedProjectItem& item);
     void build_project_list_panel();
     void build_inspector_panel();
     void build_create_project_modal();
@@ -152,7 +166,18 @@ private:
     bool resize_requested_ = false;
     catalog::Panel catalog_;
     plugins::Panel plugins_;
-    bool catalog_open_ = false, updates_open_ = false;
+    Page page_ = Page::projects;
+    Inspector inspector_ = Inspector::project;
+    Action action_ = Action::none;
+    desktop::Output output_;
+    std::vector<std::size_t> rows_;
+    int sort_column_ = 5;
+    bool sort_descending_ = true;
+    bool rows_dirty_ = true;
+    bool reveal_selection_ = false;
+    bool focus_search_ = false;
+    bool build_message_ = false;
+    std::string pending_scene_;
     bool running_ = false;
     bool sdl_initialized_ = false;
     bool gui_initialized_ = false;

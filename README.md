@@ -18,6 +18,14 @@ For a studio, the launcher first looks for the Windows x64 ZIP attached to the s
 
 **Attach local bin** registers an existing build. Choose **Use version** to switch the active installation. Native Linux executables run directly. Windows executables require Wine on Linux.
 
+## Windows workspace
+
+Use **Ctrl+F** to filter projects by name, folder or scene. Press **Enter** to open the selected result. The list keeps pinned projects first and sorts the remaining rows by the column you choose. Right-click a project for its commands. **Ctrl+N** creates a project and **Ctrl+O** adds an existing one. Use **F5** to reload the registry.
+
+A project can supply a `preview.png` in its root (up to 4 MiB and 1920 × 1080). The launcher bounds the preview cache to 16 images and 9,437,184 pixels in total. The inspector leaves more room for settings when no image is available. The **Output** panel keeps the latest 256 messages for this session.
+
+Open **Engines & studios** directly with `nane_launcher.exe --engines`. Selecting an installed version displays its details. **Use version** activates it. To attach a local build, select the product under **Install a version** before choosing **Attach local bin…**. Attaching also activates the build.
+
 ## Update the launcher
 
 Starting with 0.1.2, click **Updates...** to see newer stable releases for this platform. Select the version and click **Install and restart**. The launcher downloads the ZIP, checks its SHA-256 and executable version, then closes. Its native updater replaces the installed files and starts the selected version. Keep the extracted launcher in a writable directory. Project settings and the installation catalog live in the separate data directory. Checking and installing updates are both manual.
