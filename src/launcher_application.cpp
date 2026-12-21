@@ -807,6 +807,7 @@ void LauncherApplication::initialize_gui(
         fatal(SDL_GetError());
     }
     sdl_initialized_ = true;
+    processes_.emplace().capture_launcher();
 
     window_.reset(SDL_CreateWindow(
         "nane Launcher",
@@ -949,6 +950,15 @@ void LauncherApplication::main_loop() {
 void LauncherApplication::process_event(const SDL_Event& event) {
     ImGui_ImplSDL3_ProcessEvent(&event);
     switch (event.type) {
+    case SDL_EVENT_USER:
+        for (const auto& line : processes_->take()) {
+            using enum desktop::ProcessOutput::Level;
+            const auto tone = line.level == error ? EditorTone::danger :
+                              line.level == warning ? EditorTone::warning : EditorTone::neutral;
+            output_.add(line.source, line.text, tone);
+            if (tone == EditorTone::danger) output_.collapsed = false;
+        }
+        break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         catalog_.reload();
         select_engine();
@@ -1059,6 +1069,7 @@ void LauncherApplication::shutdown() noexcept {
     }
     surface_.shutdown();
     window_.reset();
+    processes_.reset(); // Join the pipe reader before shutting down the SDL event queue.
     if (sdl_initialized_) {
         SDL_Quit();
         sdl_initialized_ = false;
@@ -1286,7 +1297,7 @@ void LauncherApplication::build_ui() {
         build_inspector_panel();
     } else {
         Pane workspace("##catalog", {0, height}, ImGui::GetStyleColorVec4(ImGuiCol_Border));
-        if (catalog_.workspace(page_ == Page::updates, output_)) select_engine();
+        if (catalog_.workspace(page_ == Page::updates, output_, *processes_)) select_engine();
     }
     ImGui::EndDisabled();
     {
@@ -1539,7 +1550,7 @@ void LauncherApplication::execute_action(Action action) {
                 throw std::runtime_error("Enable Team on the Plugins tab.");
             std::string error;
             const std::array<std::string,2> args{"--project",selected.directory_utf8};
-            if (!launch_detached_executable(bin / "nane_board.exe", args, root, error))
+            if (!processes_->launch("Board", bin / "nane_board.exe", args, root, error))
                 throw std::runtime_error(error);
             status_message_ = "Opened Team board for " + selected.entry.name;
             status_tone_ = EditorTone::info;
@@ -2146,7 +2157,7 @@ void LauncherApplication::launch_project_in_editor(
     launcher_view::append_launch_options(args, launch_resolution_preset_, launch_validation_mode_);
 
     std::string launch_err;
-    if (!launch_detached_executable(
+    if (!processes_->launch("Editor",
             *editor_exe,
             args,
             item.entry.project_directory,
@@ -2214,7 +2225,7 @@ void LauncherApplication::launch_project_in_runtime(
     launcher_view::append_launch_options(args, launch_resolution_preset_, launch_validation_mode_);
 
     std::string launch_err;
-    if (!launch_detached_executable(
+    if (!processes_->launch("Game",
             launch_exe,
             args,
             project_dir,
@@ -2403,7 +2414,7 @@ void LauncherApplication::launch_icon_tool_for_selected_project() {
         selected.directory_utf8,
     };
     std::string launch_err;
-    if (!launch_detached_executable(
+    if (!processes_->launch("Icon",
             *tool_exe, args, selected.entry.project_directory, launch_err)) {
         status_message_ = "Icon Utility launch failed: " + launch_err;
         status_tone_ = EditorTone::danger;
@@ -2422,7 +2433,19 @@ void LauncherApplication::launch_studio(const char* product, const char* executa
         return;
     }
     std::string error;
-    if (!launch_detached_executable(bin / executable, {}, bin, error)) {
+    const bool character_studio = std::string_view(product) == "nane-character";
+    std::vector<std::string> args;
+    if (character_studio && selected_index_ && *selected_index_ < items_.size()) {
+        const auto& selected = items_[*selected_index_];
+        std::error_code ec;
+        if (!std::filesystem::is_directory(selected.entry.project_directory, ec)) {
+            status_message_ = "The selected project directory is unavailable.";
+            status_tone_ = EditorTone::warning;
+            return;
+        }
+        args = {"--project", selected.directory_utf8};
+    }
+    if (!processes_->launch(character_studio ? "Char" : "Veg", bin / executable, args, bin, error)) {
         status_message_ = error;
         status_tone_ = EditorTone::danger;
         return;

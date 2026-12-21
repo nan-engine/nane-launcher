@@ -197,7 +197,7 @@ void Panel::installed_list() {
                                                        "No matching installations.");
 }
 
-void Panel::details(const Installation* x) {
+void Panel::details(const Installation* x, ProcessOutput& processes) {
     heading("Selected installation");
     if (!x) {
         Pane body("##empty", {0,0}, panel, 10, 8);
@@ -218,8 +218,11 @@ void Panel::details(const Installation* x) {
     const float half = (ImGui::GetContentRegionAvail().x - px(6)) * .6f;
     if (x->product && x->active) {
         if (button("Open studio", icons[x->product], half, Face::primary, !busy(), px(30))) {
-            try { launch(product); }
-            catch (const std::exception& e) { message_ = e.what(); }
+            const auto bin = from_utf8(x->path);
+            std::string error;
+            if (!processes.launch(x->product == 1 ? "Char" : "Veg",
+                                  bin / (std::string(product.exe) + ".exe"), {}, bin, error))
+                message_ = error;
         }
     } else if (button(x->active ? "Active" : "Use version", Icon::check, half, Face::primary, !x->active && !busy(), px(30)))
         use_ = true;
@@ -370,7 +373,7 @@ void Panel::options(bool updates) {
     if (!configured) hint("Select at least one build configuration.");
 }
 
-bool Panel::workspace(bool updates, Output& output) {
+bool Panel::workspace(bool updates, Output& output, ProcessOutput& processes) {
     const auto area = ImGui::GetContentRegionAvail();
     const float inspector = std::clamp(area.x * .288f, px(340), px(496));
     const float top = std::min(px(306), area.y * .425f);
@@ -393,7 +396,7 @@ bool Panel::workspace(bool updates, Output& output) {
         Pane right_pane("##right", {0,0}, ImGui::GetStyleColorVec4(ImGuiCol_Border));
         if (!updates) {
             Pane selected_pane("##installed", {0,top}, panel);
-            details(selected());
+            details(selected(), processes);
         }
         Pane config("##options", {0,0}, panel);
         options(updates);

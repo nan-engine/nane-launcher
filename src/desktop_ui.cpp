@@ -270,9 +270,11 @@ void Output::draw(float height) {
         ImGui::TextColored(muted, "%s", e.stamp.c_str());
         ImGui::SameLine(px(94));
         ImGui::TextColored({.32f,.57f,.75f,1}, "%s", e.source.c_str());
-        ImGui::SameLine(px(201));
+        ImGui::SameLine(px(226));
         ImGui::PushStyleColor(ImGuiCol_Text, color);
-        ImGui::TextWrapped("%s", e.message.c_str());
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextUnformatted(e.message.c_str());
+        ImGui::PopTextWrapPos();
         ImGui::PopStyleColor();
     }
     if (empty) ImGui::TextDisabled("No messages.");

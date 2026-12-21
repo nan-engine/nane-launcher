@@ -130,9 +130,13 @@ std::string run(const Args &args, const fs::path &dir, const fs::path &log,
     check(SDL_SetEnvironmentVariable(vars.get(), "GCM_INTERACTIVE", "never", true));
     check(SDL_SetPointerProperty(props.id, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, vars.get()));
     std::unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> stream(nullptr, SDL_CloseIO);
-    if (detach) {
-        check(SDL_SetBooleanProperty(props.id, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true));
-    } else {
+#ifdef _WIN32
+    // SDL sets CREATE_NO_WINDOW only for background processes on Windows.
+    check(SDL_SetBooleanProperty(props.id, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true));
+#else
+    check(SDL_SetBooleanProperty(props.id, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, detach));
+#endif
+    if (!detach) {
         if (!log.empty()) {
             stream.reset(SDL_IOFromFile(utf8(log).c_str(), "ab"));
             check(stream != nullptr);
@@ -162,6 +166,17 @@ std::string run(const Args &args, const fs::path &dir, const fs::path &log,
             result.pop_back();
     } else
         check(SDL_WaitProcess(child.get(), true, &code));
+#ifdef _WIN32
+    // SDL reports zero for a background process. Its live process handle
+    // keeps the PID reserved until SDL_DestroyProcess, even after exit.
+    const auto pid = SDL_GetNumberProperty(SDL_GetProcessProperties(child.get()), SDL_PROP_PROCESS_PID_NUMBER, 0);
+    std::unique_ptr<void, decltype(&CloseHandle)> process(
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid)), CloseHandle);
+    DWORD status = 0;
+    if (!process || !GetExitCodeProcess(process.get(), &status))
+        throw std::runtime_error("Cannot read exit code for " + args.front());
+    code = static_cast<int>(status);
+#endif
     if (code)
         throw std::runtime_error(args.front() + " failed (" + std::to_string(code) + "). " +
                                  (log.empty() ? result : utf8(log)));

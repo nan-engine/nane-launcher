@@ -2,6 +2,7 @@
 
 #include "gui_window.hpp"
 #include "desktop_ui.hpp"
+#include "process_output.hpp"
 #include "catalog_panel.hpp"
 #include "plugin_panel.hpp"
 #include "project_view.hpp"
@@ -170,6 +171,7 @@ private:
     Inspector inspector_ = Inspector::project;
     Action action_ = Action::none;
     desktop::Output output_;
+    std::optional<desktop::ProcessOutput> processes_;
     std::vector<std::size_t> rows_;
     int sort_column_ = 5;
     bool sort_descending_ = true;

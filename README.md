@@ -8,6 +8,10 @@ Extract the entire Windows x64 ZIP and open `nane_launcher.exe`. On Linux x86-64
 
 On Windows the launcher uses FIFO presentation, redraws at up to 60 FPS during interaction and waits for events when idle. An active installation or shipping job also wakes it for progress updates.
 
+Open `nane_launcher.exe` directly for desktop use. **Output** shows live messages from the launcher, editor, games, studios and tools started here. The source includes the process ID so you can distinguish simultaneous sessions. **Diagnostics** filters warnings and errors. Closing the launcher leaves the applications running.
+
+CLI commands and `--plugins-mcp` use the calling terminal or redirected streams. A `.cmd` script runs inside its own command shell.
+
 ## Install an engine or studio
 
 To install a ready-to-run engine, open **Engines and studios → Prebuilt release**, click **Refresh releases**, choose a version and click **Download and use**. The launcher verifies the platform archive against its GitHub SHA-256 digest and activates it for projects.

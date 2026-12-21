@@ -6,6 +6,7 @@
 #include <mutex>
 #ifdef _WIN32
 #include "desktop_ui.hpp"
+#include "process_output.hpp"
 #endif
 
 namespace catalog {
@@ -67,7 +68,7 @@ class Panel {
     std::string last_result_, last_release_, last_update_;
     void read_installations();
     void installed_list();
-    void details(const Installation*);
+    void details(const Installation*, nane::desktop::ProcessOutput&);
     void versions(bool updates);
     void options(bool updates);
     void refresh_versions(bool updates);
@@ -82,7 +83,7 @@ class Panel {
 #ifdef _WIN32
     bool tick(bool updates, nane::desktop::Output& output);
     void toolbar(bool updates);
-    bool workspace(bool updates, nane::desktop::Output& output);
+    bool workspace(bool updates, nane::desktop::Output& output, nane::desktop::ProcessOutput& processes);
     const std::string& engine_label() const { return engine_label_; }
     const std::string& engine_version() const { return engine_version_; }
 #endif
