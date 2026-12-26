@@ -26,8 +26,15 @@ if(WIN32)
     nane_configure_host(nane_launcher)
     target_link_options(nane_launcher PRIVATE /ENTRY:mainCRTStartup)
     add_dependencies(nane_launcher nane_runtime_assets)
+    # Only the worker imports Ship. Resolve that import after selecting the
+    # Release engine, independently of the launcher's own tools runtime.
+    add_executable(nane_ship src/ship_main.cpp)
+    nane_configure_host(nane_ship)
+    target_link_libraries(nane_ship PRIVATE nane::engine delayimp)
+    target_link_options(nane_ship PRIVATE /DELAYLOAD:nane_engine.dll)
+    add_dependencies(nane_launcher nane_ship)
     set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME Launcher)
-    install(TARGETS nane_launcher RUNTIME DESTINATION .)
+    install(TARGETS nane_launcher nane_ship RUNTIME DESTINATION .)
     if(MSVC)
         set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
         include(InstallRequiredSystemLibraries)
@@ -104,8 +111,14 @@ if(BUILD_TESTING)
         add_test(NAME launcher_output COMMAND launcher_output_tests)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
+            add_library(launcher_ship_fixture SHARED tests/ship_fixture.cpp)
+            set_target_properties(launcher_ship_fixture PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+            target_link_libraries(launcher_ship_fixture PRIVATE nane::engine)
+            add_test(NAME launcher_ship COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ship.py" "$<TARGET_FILE:nane_launcher>" "$<TARGET_FILE:launcher_ship_fixture>")
             add_test(NAME launcher_desktop COMMAND "${Python3_EXECUTABLE}" -B
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop.py" "$<TARGET_FILE:nane_launcher>" "$<TARGET_FILE:launcher_output_tests>")
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop.py" "$<TARGET_FILE:nane_launcher>" "$<TARGET_FILE:launcher_output_tests>"
+                "${sdk_runtime}")
             add_test(NAME launcher_plugins COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/plugins.py" "$<TARGET_FILE:nane_launcher>")
         endif()

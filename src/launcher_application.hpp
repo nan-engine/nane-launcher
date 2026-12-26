@@ -247,6 +247,7 @@ private:
     struct ShippingRequest {
         std::filesystem::path project{};
         std::filesystem::path destination{};
+        std::filesystem::path release_bin{};
     };
     struct ShippingCompletion {
         ShipProjectResult result{};

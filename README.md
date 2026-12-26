@@ -30,6 +30,8 @@ A project can supply a `preview.png` in its root (up to 4 MiB and 1920 × 1080).
 
 Open **Engines & studios** directly with `nane_launcher.exe --engines`. Selecting an installed version displays its details. **Use version** activates it. To attach a local build, select the product under **Install a version** before choosing **Attach local bin…**. Attaching also activates the build.
 
+On Windows, **Ship** and **--ship** run the selected engine's packaging code in a separate process. A source installation uses its own Windows Release build even when Debug or ASan is active. A prebuilt installation must be Release. Keep **nane_ship.exe** beside **nane_launcher.exe**.
+
 ## Update the launcher
 
 Starting with 0.1.2, click **Updates...** to see newer stable releases for this platform. Select the version and click **Install and restart**. The launcher downloads the ZIP, checks its SHA-256 and executable version, then closes. Its native updater replaces the installed files and starts the selected version. Keep the extracted launcher in a writable directory. Project settings and the installation catalog live in the separate data directory. Checking and installing updates are both manual.

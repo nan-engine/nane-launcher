@@ -95,6 +95,52 @@ void select_engine() {
     SetEnvironmentVariableW(L"NANE_ENGINE_BIN", selected.c_str());
 }
 
+// Snapshot the selection before queuing a job. A focus change can reload
+// the catalog and change NANE_ENGINE_BIN while the worker is running.
+std::filesystem::path shipping_bin() {
+    const auto selected = configured_engine_bin();
+    if (!selected) return {};
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(*selected / "nane-release.json", ec)) {
+        std::ifstream stream(*selected / "nane-release.json");
+        const auto info = Json::parse(stream, nullptr, false);
+        if (info.is_object() && info.contains("product") && info["product"] == "nane" &&
+            info.contains("configuration") && info["configuration"] == "Release")
+            return *selected;
+        return {};
+    }
+    if (const auto workspace = find_engine_workspace_root())
+        return *workspace / "build" / "windows-release" / "bin";
+    return {};
+}
+
+bool ship_with_engine(const std::filesystem::path& bin, const std::filesystem::path& project,
+                      const std::filesystem::path& destination, ShipProjectResult& result,
+                      std::string& error) {
+    try {
+        if (bin.empty()) throw std::runtime_error("Select a Release engine in Engines and studios.");
+        if (!std::filesystem::is_regular_file(bin / "nane.exe") ||
+            !std::filesystem::is_regular_file(bin / engine_shared_library_filename))
+            throw std::runtime_error("Missing Release engine in " + path_to_utf8_str(bin));
+        const auto worker = executable_directory().value() / "nane_ship.exe";
+        const auto output = catalog::run({path_to_utf8_str(worker), path_to_utf8_str(bin),
+            path_to_utf8_str(std::filesystem::absolute(project)),
+            path_to_utf8_str(std::filesystem::absolute(destination))});
+        const auto reply = Json::parse(output.substr(output.rfind('\n') + 1));
+        if (reply.contains("error")) {
+            error = reply.at("error").get<std::string>();
+            return false;
+        }
+        result.output_directory = destination;
+        result.executable_path = path_from_utf8_str(reply.at("executable").get<std::string>());
+        result.cooked_textures = reply.at("textures").get<std::size_t>();
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
 [[nodiscard]] std::string ascii_lowercase(const std::string_view input) {
     std::string out(input.size(), '\0');
     for (std::size_t i = 0U; i < input.size(); ++i) {
@@ -501,7 +547,7 @@ int LauncherApplication::run_cli_action(
     if (options.cli_ship) {
         ShipProjectResult result;
         std::string error;
-        if (!ship_project(path_from_utf8_str(options.target_directory),
+        if (!ship_with_engine(shipping_bin(), path_from_utf8_str(options.target_directory),
                 path_from_utf8_str(options.ship_output_directory), result, error)) {
             std::cerr << "Ship failed: " << error << '\n';
             return 1;
@@ -2286,7 +2332,7 @@ void LauncherApplication::ship_selected_project(
                     shipping_request_.reset();
                 }
                 ShippingCompletion completion;
-                completion.success = ship_project(request.project, request.destination,
+                completion.success = ship_with_engine(request.release_bin, request.project, request.destination,
                     completion.result, completion.error);
                 {
                     std::lock_guard lock(shipping_mutex_);
@@ -2301,7 +2347,7 @@ void LauncherApplication::ship_selected_project(
     shipping_in_progress_ = true;
     {
         std::lock_guard lock(shipping_mutex_);
-        shipping_request_ = ShippingRequest{ship_project_directory_, destination};
+        shipping_request_ = ShippingRequest{ship_project_directory_, destination, shipping_bin()};
     }
     shipping_wake_.notify_one();
 }
