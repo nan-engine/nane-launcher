@@ -234,7 +234,7 @@ const std::string *scene_list(EditorUiKit &kit, const std::vector<std::string> &
     ImGui::Spacing();
     kit.section_header(EditorIcon::ground, "Project Scenes");
     if (scenes.empty())
-        ImGui::TextDisabled("No JSON scenes in assets/scenes/");
+        ImGui::TextDisabled("No scenes found in this project.");
     const std::string *choice = nullptr;
     for (const auto &scene : scenes) {
         ImGui::PushID(scene.c_str());

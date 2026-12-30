@@ -32,11 +32,14 @@ struct LauncherCliOptions {
     bool cli_list = false;
     bool cli_create = false;
     bool cli_register = false;
+    std::string startup_scene{};
     bool cli_remove = false;
     bool cli_scan = false;
     bool cli_init_manifest = false;
     bool cli_build_game = false;
     bool cli_ship = false;
+    std::string migration_action{};
+    std::string migration_id{};
     bool cli_build_all_games = false;
     bool cli_set_icon = false;
 

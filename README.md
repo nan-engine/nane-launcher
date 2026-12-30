@@ -87,6 +87,12 @@ provides Ninja in its `tools` directory.
 Pass `--registry FILE` or set `NANE_PROJECT_REGISTRY` to isolate a batch build. A new
 explicit registry starts empty. Use `--register` or `--scan` to add projects to it.
 
+Select the project, choose a startup scene in **Scenes**, then click **Open in Editor**.
+The equivalent CLI command is `nane_launcher --set-startup-scene DIR scenes/level.json`.
+For binary Dev V2 projects these names are logical addresses. The selected engine reads
+the catalog and data volumes in `assets/store.nane/`. Keep that directory together with
+the V2 `project.naneproject.json`, even when there are no loose files in `assets/scenes/`.
+
 Build Game and `--build-all-games` write a small project executable and the selected absolute
 Release bin path to `.nane/engine-bin.txt`. Rebuild the engine in that directory to update all
 games on the next start. After switching installations, run Build Game to rebind the project

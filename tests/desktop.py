@@ -41,6 +41,21 @@ with tempfile.TemporaryDirectory(prefix="launcher-desktop-") as directory:
     project_info, = json.loads(result.stdout)["projects"]
     assert project_info["ready"] and project_info["game_module"] == "bin/sample.dll", project_info
     assert project_info["scenes"] == ["scenes/start.json"], project_info
+    manifest = project / "project.naneproject.json"
+    before = json.loads(manifest.read_bytes())
+    before["custom"] = {"preserve": True}
+    manifest.write_text(json.dumps(before))
+    (scenes / "next.json").write_text("{}")
+    select = [app, "--set-startup-scene", project]
+    subprocess.run([*select, "scenes/next.json"], cwd=home, env=env, check=True, capture_output=True, timeout=15)
+    assert json.loads(manifest.read_bytes()) == dict(before, startup_scene="scenes/next.json")
+    # A damaged V2 manifest must not silently fall back to leftover loose files.
+    store = project / "assets/store.nane"
+    store.mkdir()
+    (store / "catalog.naneidx").touch()
+    saved = manifest.read_bytes()
+    result = subprocess.run([*select, "scenes/start.json"], cwd=home, env=env, capture_output=True, timeout=15)
+    assert result.returncode != 0 and b"Dev V2" in result.stderr and manifest.read_bytes() == saved, result
 
 # Simulate Explorer startup with no standard handles supplied by a parent shell.
 subprocess.run([fixture, "--local"], creationflags=subprocess.DETACHED_PROCESS, check=True, timeout=10)

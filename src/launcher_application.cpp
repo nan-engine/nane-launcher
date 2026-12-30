@@ -114,6 +114,180 @@ std::filesystem::path shipping_bin() {
     return {};
 }
 
+// The launcher may still be linked to a V1 Tools SDK. The selected engine
+// validates V2 and owns its DDC, module and runtime packaging.
+Json storage_manifest(const std::filesystem::path& root) {
+    std::error_code ec;
+    const auto file=root/project_manifest_filename;
+    if (std::filesystem::file_size(file,ec)>maximum_project_manifest_bytes || ec) return {};
+    std::ifstream stream(file,std::ios::binary);
+    const auto doc=Json::parse(stream,nullptr,false);
+    if (!doc.is_object() || !doc.contains("version") || doc.at("version")!=2) return {};
+    return doc;
+}
+Json storage_command(const std::filesystem::path& root,const char* action) {
+    const auto bin=shipping_bin();
+    if (bin.empty() || !std::filesystem::is_regular_file(bin/"nane_content_cooker.exe"))
+        throw std::runtime_error("Select a Release engine with V2 support.");
+    const auto output=catalog::run({path_to_utf8_str(bin/"nane_content_cooker.exe"),action,
+        path_to_utf8_str(std::filesystem::absolute(root))});
+    return Json::parse(output.substr(output.rfind('\n')+1));
+}
+ProjectInspection inspect_selected_project(const std::filesystem::path& root) {
+    auto info=inspect_project_directory(root);
+    std::error_code ec;
+    const bool binary = std::filesystem::is_regular_file(root / "assets/store.nane/catalog.naneidx", ec);
+    if (!binary && info.state==ProjectDiskState::ready) return info;
+    const auto doc=storage_manifest(root);
+    if (doc.empty()) {
+        if (binary) {
+            info.state = ProjectDiskState::invalid_manifest;
+            info.scene_relative_paths.clear();
+            info.startup_scene_exists = false;
+            info.diagnostic = "Found a binary scene catalog. Restore the Dev V2 project.naneproject.json "
+                              "from a backup or version control. Keep assets/store.nane intact.";
+        }
+        return info;
+    }
+    if (info.state==ProjectDiskState::ready && info.startup_scene_exists) return info;
+    info.state=ProjectDiskState::invalid_manifest;
+    try {
+        const auto data=storage_command(root,"--inspect-storage");
+        auto path=[&](const char* key){return path_from_utf8_str(data.at(key).get<std::string>());};
+        info.project_directory=path("project_directory");
+        info.assets_directory=path("assets_directory");
+        info.executable_path=path("executable_path");
+        info.engine_dll_path=path("engine_dll_path");
+        info.game_module_path=path("game_module_path");
+        info.cmake_lists_path=path("cmake_lists_path");
+        info.icon_file_path=path("icon_file_path");
+        info.scene_relative_paths=data.at("scene_relative_paths").get<std::vector<std::string>>();
+        info.startup_scene_exists=data.at("startup_scene_exists");
+        info.runtime_bundled=data.at("runtime_bundled");
+        info.engine_dll_exists=data.at("engine_dll_exists");
+        info.has_cpp_code=data.at("has_cpp_code");
+        info.game_module_built=data.at("game_module_built");
+        info.icon_exists=data.at("icon_exists");
+        info.manifest.name=doc.at("name");
+        info.manifest.description=doc.value("description","");
+        info.manifest.startup_scene=doc.value("startup_scene","scenes/editor_scene.json");
+        info.manifest.game_module=doc.value("game_module","");
+        info.manifest.executable=doc.value("executable","");
+        info.manifest.icon_path=doc.value("icon","icon.ico");
+        info.manifest.template_id=doc.value("template","standard");
+        info.diagnostic.clear();
+        info.state=ProjectDiskState::ready;
+    } catch(const std::exception& e) {info.diagnostic=e.what();}
+    return info;
+}
+
+// The registry SDK may predate the selected engine. Reuse the engine's
+// inspection instead of asking the SDK to interpret the manifest again.
+bool remember_project(ProjectRegistry& registry, const ProjectInspection& info,
+                      std::string& error, bool opened = false) {
+    if (info.state != ProjectDiskState::ready) {
+        error = info.diagnostic.empty() ? "Project directory is not valid." : info.diagnostic;
+        return false;
+    }
+    return registry.upsert_entry({
+        .name = info.manifest.name,
+        .description = info.manifest.description,
+        .project_directory = info.project_directory,
+        .template_id = info.manifest.template_id,
+        .startup_scene = info.manifest.startup_scene,
+        .last_opened_utc = opened ? current_utc_iso8601() : std::string{},
+    }, error);
+}
+
+std::size_t scan_projects(ProjectRegistry& registry, const std::filesystem::path& parent,
+                          std::string& error) {
+    error.clear();
+    std::error_code ec;
+    std::size_t count = 0;
+    for (std::filesystem::directory_iterator it(parent, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code child_error;
+        if (!std::filesystem::is_directory(it->symlink_status(child_error)) || child_error) continue;
+        const auto info = inspect_selected_project(it->path());
+        if (info.state != ProjectDiskState::ready) continue;
+        if (!remember_project(registry, info, error)) break;
+        ++count;
+    }
+    if (ec) error = "Cannot scan project directory: " + ec.message();
+    return count;
+}
+
+// ProjectInspection is a display model. Serializing it through an older
+// SDK loses the storage version and any fields unknown to that SDK.
+bool edit_project(const ProjectInspection& selected, const ProjectManifest& update,
+                  std::string& error) {
+    try {
+        if (selected.state != ProjectDiskState::ready) throw std::runtime_error(selected.diagnostic);
+        const auto& root = selected.project_directory;
+        const auto file = plugins::checked_child(root, project_manifest_filename);
+        const auto original = plugins::read_json(file);
+        if (original.at("format").get<std::string_view>() != project_manifest_format ||
+            (original.at("version") != 1 && original.at("version") != 2))
+            throw std::runtime_error("Unsupported project manifest.");
+        if (original.at("version") == 2 && original.at("storage").at("mode") != "dev")
+            throw std::runtime_error("Edit the Dev project before shipping.");
+        const auto& before = selected.manifest;
+        if (original.at("name") != before.name || original.value("description", "") != before.description ||
+            original.value("startup_scene", "scenes/editor_scene.json") != before.startup_scene)
+            throw std::runtime_error("Project settings changed. Refresh the project and try again.");
+        if (update.name.empty() || update.name.size() > maximum_project_name_bytes ||
+            update.description.size() > maximum_project_description_bytes)
+            throw std::runtime_error("Use 1-128 bytes for the name and up to 1024 for the description.");
+        auto doc = original;
+        if (update.name != before.name) doc["name"] = update.name;
+        if (update.description != before.description) doc["description"] = update.description;
+        const auto current = inspect_selected_project(root);
+        if (current.state != ProjectDiskState::ready) throw std::runtime_error(current.diagnostic);
+        if (update.startup_scene != before.startup_scene) {
+            if (!valid_project_scene_relative_path(update.startup_scene) ||
+                std::ranges::find(current.scene_relative_paths, update.startup_scene) ==
+                    current.scene_relative_paths.end())
+                throw std::runtime_error("Scene is missing from this project. Refresh the scene list.");
+            doc["startup_scene"] = update.startup_scene;
+        }
+        if (doc == original) return true;
+        if (plugins::read_json(file) != original)
+            throw std::runtime_error("Project changed while editing. Refresh the project and try again.");
+        plugins::write_json(file, doc);
+        return true;
+    } catch (const std::exception& ex) {
+        error = ex.what();
+        return false;
+    }
+}
+
+bool bundle_selected_engine(const std::filesystem::path& root,BundleProjectRuntimeResult& result,std::string& error) {
+    if (storage_manifest(root).empty()) return bundle_project_runtime(root,result,error);
+    try {
+        const auto data=storage_command(root,"--bundle-dev");
+        auto path=[&](const char* key){return path_from_utf8_str(data.at(key).get<std::string>());};
+        result.project_directory=path("project_directory");
+        result.executable_path=path("executable_path");
+        result.engine_dll_path=path("engine_dll_path");
+        result.icon_path=path("icon_path");
+        result.copied_shaders=data.at("copied_shaders");
+        result.copied_engine_dll=data.at("copied_engine_dll");
+        result.copied_fsr3_dll=data.at("copied_fsr3_dll");
+        result.icon_embedded=data.at("icon_embedded");
+        return true;
+    } catch(const std::exception& e) {error=e.what();return false;}
+}
+bool compile_selected_engine(const std::filesystem::path& root,CompileProjectModuleResult& result,std::string& error) {
+    if (storage_manifest(root).empty()) return compile_project_game_module(root,result,error);
+    try {
+        const auto data=storage_command(root,"--compile-dev");
+        result.project_directory=root;
+        result.build_directory=path_from_utf8_str(data.at("build_directory").get<std::string>());
+        result.module_path=path_from_utf8_str(data.at("module_path").get<std::string>());
+        result.built=data.at("built");
+        return true;
+    } catch(const std::exception& e) {error=e.what();return false;}
+}
+
 bool ship_with_engine(const std::filesystem::path& bin, const std::filesystem::path& project,
                       const std::filesystem::path& destination, ShipProjectResult& result,
                       std::string& error) {
@@ -206,10 +380,12 @@ void print_pm_usage() {
         << "    --template KIND       standard | empty | cpp_module (default: standard)\n"
         << "    --description TEXT    Optional project description\n"
         << "  --register DIR          Register an existing project directory\n"
+        << "  --set-startup-scene DIR SCENE   Select an existing scene by its project-relative name\n"
         << "    --init-manifest       Create project.naneproject.json if missing\n"
         << "  --remove DIR            Remove a project from registry (keeps files)\n"
         << "  --scan DIR              Scan immediate subfolders for projects\n"
         << "  --build-game DIR        Link game to selected engine and compile C++ module in DIR\n"
+        << "  --migrate-storage DIR   Follow with --dry-run, --verify, --apply, --resume or --rollback ID\n"
         << "  --ship DIR              Export a standalone Release game from DIR\n"
         << "    --output DIR          New destination folder (must not exist)\n"
         << "  --build-all-games       Link all ready games to the selected engine and compile modules\n"
@@ -357,6 +533,17 @@ bool LauncherApplication::parse_cli(
             out.create_template = *parsed_tpl;
             continue;
         }
+        if (arg == "--set-startup-scene") {
+            std::string_view dir, scene;
+            if (!require_value(dir) || !require_value(scene)) return false;
+            if (dir.empty() || !valid_project_scene_relative_path(scene)) {
+                error = "Expected a project directory and a relative scene name under assets/.";
+                return false;
+            }
+            out.target_directory = dir;
+            out.startup_scene = scene;
+            continue;
+        }
         if (arg == "--register") {
             std::string_view val;
             if (!require_value(val)) {
@@ -382,6 +569,24 @@ bool LauncherApplication::parse_cli(
             }
             out.cli_scan = true;
             out.target_directory = std::string(val);
+            continue;
+        }
+        if (arg == "--migrate-storage") {
+            std::string_view path, operation;
+            if (!require_value(path) || !require_value(operation)) return false;
+            if (!out.migration_action.empty() ||
+                (operation != "--dry-run" && operation != "--apply" && operation != "--resume" &&
+                 operation != "--verify" && operation != "--rollback")) {
+                error = "Invalid storage migration command.";
+                return false;
+            }
+            out.migration_action = operation;
+            out.target_directory = path;
+            if (operation == "--rollback") {
+                std::string_view id;
+                if (!require_value(id)) return false;
+                out.migration_id = id;
+            }
             continue;
         }
         if (arg == "--build-game") {
@@ -484,14 +689,16 @@ bool LauncherApplication::parse_cli(
         (out.cli_list ? 1 : 0) +
         (out.cli_create ? 1 : 0) +
         (out.cli_register ? 1 : 0) +
+        (!out.startup_scene.empty() ? 1 : 0) +
         (out.cli_remove ? 1 : 0) +
         (out.cli_scan ? 1 : 0) +
         (out.cli_build_game ? 1 : 0) +
+        (!out.migration_action.empty() ? 1 : 0) +
         (out.cli_ship ? 1 : 0) +
         (out.cli_build_all_games ? 1 : 0) +
         (out.cli_set_icon ? 1 : 0);
     if (action_count > 1) {
-        error = "Specify only one CLI action (--list, --create, --register, --remove, --scan, --build-game, --ship, --build-all-games, or --set-icon).";
+        error = "Specify only one CLI action. See --help for supported actions.";
         return false;
     }
     if (out.cli_set_icon && out.icon_source_path.empty()) {
@@ -529,9 +736,9 @@ int LauncherApplication::run(const int argc, char** const argv) {
         ? launcher_home() / "project_registry.json" : default_project_registry_path(options_.registry_path);
 
     if (options_.cli_list || options_.cli_create ||
-        options_.cli_register || options_.cli_remove || options_.cli_scan ||
+        options_.cli_register || !options_.startup_scene.empty() || options_.cli_remove || options_.cli_scan ||
         options_.cli_build_game || options_.cli_build_all_games ||
-        options_.cli_ship ||
+        options_.cli_ship || !options_.migration_action.empty() ||
         options_.cli_set_icon) {
         return run_cli_action(options_);
     }
@@ -544,6 +751,34 @@ int LauncherApplication::run(const int argc, char** const argv) {
 
 int LauncherApplication::run_cli_action(
     const LauncherCliOptions& options) {
+    if (!options.startup_scene.empty()) {
+        const auto info = inspect_selected_project(path_from_utf8_str(options.target_directory));
+        auto updated = info.manifest;
+        updated.startup_scene = options.startup_scene;
+        std::string error;
+        if (!edit_project(info, updated, error)) {
+            std::cerr << "Cannot set startup scene: " << error << '\n';
+            return 1;
+        }
+        std::cout << "Startup scene set to " << updated.startup_scene << '\n';
+        return 0;
+    }
+    if (!options.migration_action.empty()) {
+        try {
+            const auto bin = shipping_bin();
+            if (bin.empty() || !std::filesystem::is_regular_file(bin / "nane_content_cooker.exe"))
+                throw std::runtime_error("Select a Release engine with storage migration support.");
+            std::vector<std::string> args{path_to_utf8_str(bin / "nane_content_cooker.exe"),
+                "--migrate-storage", path_to_utf8_str(std::filesystem::absolute(
+                    path_from_utf8_str(options.target_directory))), options.migration_action};
+            if (!options.migration_id.empty()) args.push_back(options.migration_id);
+            std::cout << catalog::run(args) << '\n';
+            return 0;
+        } catch (const std::exception& ex) {
+            std::cerr << ex.what() << '\n';
+            return 1;
+        }
+    }
     if (options.cli_ship) {
         ShipProjectResult result;
         std::string error;
@@ -572,7 +807,7 @@ int LauncherApplication::run_cli_action(
             projects_root();
         if (std::filesystem::is_directory(default_root, ec) && !ec) {
             std::string scan_err;
-            if (registry_.scan_directory(default_root, scan_err) > 0U) {
+            if (scan_projects(registry_, default_root, scan_err) > 0U) {
                 static_cast<void>(registry_.save(registry_file_path_, scan_err));
             }
         }
@@ -584,7 +819,7 @@ int LauncherApplication::run_cli_action(
         Json list = Json::array();
         for (const ProjectRegistryEntry& entry : registry_.entries()) {
             const ProjectInspection insp =
-                inspect_project_directory(entry.project_directory);
+                inspect_selected_project(entry.project_directory);
             Json item = Json::object();
             item["name"] =
                 insp.state == ProjectDiskState::ready ? insp.manifest.name : entry.name;
@@ -603,6 +838,7 @@ int LauncherApplication::run_cli_action(
                     : entry.startup_scene;
             item["scenes"] = insp.scene_relative_paths;
             item["status"] = project_disk_state_label(insp.state);
+            if (!insp.diagnostic.empty()) item["diagnostic"] = insp.diagnostic;
             item["ready"] = insp.state == ProjectDiskState::ready;
             item["executable"] =
                 insp.state == ProjectDiskState::ready
@@ -667,7 +903,7 @@ int LauncherApplication::run_cli_action(
             out["game_module"] = created.manifest.game_module;
         }
         out["runtime_bundled"] = created.runtime_bundled;
-        out["engine_mode"] = inspect_project_directory(created.project_directory).engine_dll_exists
+        out["engine_mode"] = inspect_selected_project(created.project_directory).engine_dll_exists
             ? "local" : "shared";
         if (!created.bundle_warning.empty()) {
             out["bundle_warning"] = created.bundle_warning;
@@ -680,7 +916,7 @@ int LauncherApplication::run_cli_action(
         const std::filesystem::path dir =
             path_from_utf8_str(options.target_directory);
         if (options.cli_init_manifest) {
-            const ProjectInspection check = inspect_project_directory(dir);
+            const ProjectInspection check = inspect_selected_project(dir);
             if (check.state == ProjectDiskState::missing_manifest) {
                 if (!initialize_manifest_for_existing_directory(dir, {}, error)) {
                     std::cerr << "Failed to initialize manifest: " << error << '\n';
@@ -688,7 +924,7 @@ int LauncherApplication::run_cli_action(
                 }
             }
         }
-        if (!registry_.register_project_directory(dir, error, false) ||
+        if (!remember_project(registry_, inspect_selected_project(dir), error) ||
             !registry_.save(registry_file_path_, error)) {
             std::cerr << "Register project failed: " << error << '\n';
             return 1;
@@ -716,7 +952,7 @@ int LauncherApplication::run_cli_action(
     if (options.cli_scan) {
         const std::filesystem::path dir =
             path_from_utf8_str(options.target_directory);
-        const std::size_t count = registry_.scan_directory(dir, error);
+        const std::size_t count = scan_projects(registry_, dir, error);
         if (!error.empty()) {
             std::cerr << "Scan failed: " << error << '\n';
             return 1;
@@ -733,16 +969,16 @@ int LauncherApplication::run_cli_action(
     if (options.cli_build_game) {
         const std::filesystem::path dir =
             path_from_utf8_str(options.target_directory);
-        const ProjectInspection insp = inspect_project_directory(dir);
+        const ProjectInspection insp = inspect_selected_project(dir);
         BundleProjectRuntimeResult res{};
-        if (!bundle_project_runtime(dir, res, error)) {
+        if (!bundle_selected_engine(dir, res, error)) {
             std::cerr << "Build game failed: " << error << '\n';
             return 1;
         }
         CompileProjectModuleResult mod_res{};
         bool compiled_module = false;
         if (insp.has_cpp_code) {
-            if (!compile_project_game_module(dir, mod_res, error)) {
+            if (!compile_selected_engine(dir, mod_res, error)) {
                 std::cerr << "Compile game module failed: " << error << '\n';
                 return 1;
             }
@@ -772,14 +1008,14 @@ int LauncherApplication::run_cli_action(
         std::size_t ready_count = 0U;
         for (const ProjectRegistryEntry& entry : registry_.entries()) {
             const ProjectInspection insp =
-                inspect_project_directory(entry.project_directory);
+                inspect_selected_project(entry.project_directory);
             if (insp.state != ProjectDiskState::ready) {
                 continue;
             }
             ++ready_count;
             BundleProjectRuntimeResult res{};
             std::string build_err;
-            if (!bundle_project_runtime(entry.project_directory, res, build_err)) {
+            if (!bundle_selected_engine(entry.project_directory, res, build_err)) {
                 Json row = Json::object();
                 row["name"] = insp.manifest.name;
                 row["project_directory"] =
@@ -791,7 +1027,7 @@ int LauncherApplication::run_cli_action(
             CompileProjectModuleResult mod_res{};
             bool compiled_module = false;
             if (insp.has_cpp_code) {
-                if (!compile_project_game_module(
+                if (!compile_selected_engine(
                         entry.project_directory, mod_res, build_err)) {
                     Json row = Json::object();
                     row["name"] = insp.manifest.name;
@@ -834,7 +1070,7 @@ int LauncherApplication::run_cli_action(
             std::cerr << "Set project icon failed: " << error << '\n';
             return 1;
         }
-        const ProjectInspection insp = inspect_project_directory(dir);
+        const ProjectInspection insp = inspect_selected_project(dir);
         Json out = Json::object();
         out["project_directory"] = path_to_utf8_str(insp.project_directory);
         out["icon_path"] = path_to_utf8_str(insp.icon_file_path);
@@ -1024,11 +1260,10 @@ void LauncherApplication::process_event(const SDL_Event& event) {
             std::error_code ec;
             if (std::filesystem::is_directory(dropped, ec) && !ec) {
                 const ProjectInspection insp =
-                    inspect_project_directory(dropped);
+                    inspect_selected_project(dropped);
                 if (insp.state == ProjectDiskState::ready) {
                     std::string err;
-                    if (registry_.register_project_directory(
-                            dropped, err, false)) {
+                    if (remember_project(registry_, insp, err)) {
                         save_registry();
                         refresh_cached_inspections();
                         for (std::size_t i = 0U; i < items_.size(); ++i) {
@@ -1138,7 +1373,7 @@ void LauncherApplication::reload_registry_and_cache(
         if (std::filesystem::is_directory(default_dir, ec) && !ec) {
             std::string scan_err;
             const std::size_t found =
-                registry_.scan_directory(default_dir, scan_err);
+                scan_projects(registry_, default_dir, scan_err);
             if (found > 0U) {
                 save_registry();
                 status_message_ =
@@ -1170,7 +1405,7 @@ void LauncherApplication::refresh_cached_inspections() {
     for (const ProjectRegistryEntry& entry : entries) {
         CachedProjectItem item{};
         item.entry = entry;
-        item.inspection = inspect_project_directory(entry.project_directory);
+        item.inspection = inspect_selected_project(entry.project_directory);
         if (item.inspection.state == ProjectDiskState::ready) {
             item.entry.name = item.inspection.manifest.name;
             item.entry.description = item.inspection.manifest.description;
@@ -1626,12 +1861,18 @@ void LauncherApplication::execute_action(Action action) {
             if (!edit_startup_scene_.empty()) updated.startup_scene = edit_startup_scene_;
         }
         std::string err;
-        if (save_project_manifest(updated, dir / project_manifest_filename, err) &&
-            registry_.register_project_directory(dir, err, false)) {
+        if (edit_project(selected.inspection, updated, err)) {
             status_message_ = action == set_startup ? "Startup scene set to " + pending_scene_ + "." :
                                                       "Saved project.naneproject.json.";
             status_tone_ = EditorTone::success;
-            save_registry();
+            auto saved = selected.inspection;
+            saved.manifest = std::move(updated);
+            if (remember_project(registry_, saved, err)) {
+                save_registry();
+            } else {
+                status_message_ = "Project saved, but registry refresh failed: " + err;
+                status_tone_ = EditorTone::warning;
+            }
             refresh_cached_inspections();
         } else {
             status_message_ = "Failed to save manifest: " + err;
@@ -1832,7 +2073,7 @@ void LauncherApplication::build_add_existing_modal() {
             "Path to project folder...",
             existing_dir_buffer_.data(),
             existing_dir_buffer_.size())) {
-        existing_preview_ = inspect_project_directory(
+        existing_preview_ = inspect_selected_project(
             path_from_utf8_str(existing_dir_buffer_.data()));
     }
     ImGui::SameLine(0.0F, 6.0F);
@@ -1893,7 +2134,7 @@ void LauncherApplication::build_add_existing_modal() {
                 candidate, existing_name_buffer_.data(), err);
         }
         if (ok) {
-            ok = registry_.register_project_directory(candidate, err, true);
+            ok = remember_project(registry_, inspect_selected_project(candidate), err, true);
         }
         if (!ok) {
             existing_modal_error_ = err;
@@ -2138,11 +2379,11 @@ void LauncherApplication::build_folder_picker_modal() {
             copy_to_cstr_buffer(
                 existing_dir_buffer_, folder_picker_current_utf8_);
             existing_preview_ =
-                inspect_project_directory(folder_picker_current_);
+                inspect_selected_project(folder_picker_current_);
         } else if (folder_picker_target_ == FolderPickerTarget::scan_root) {
             std::string scan_err;
             const std::size_t count =
-                registry_.scan_directory(folder_picker_current_, scan_err);
+                scan_projects(registry_, folder_picker_current_, scan_err);
             if (!scan_err.empty()) {
                 status_message_ = "Scan failed: " + scan_err;
                 status_tone_ = EditorTone::danger;
@@ -2252,7 +2493,7 @@ void LauncherApplication::launch_project_in_runtime(
     if (current_insp.has_cpp_code && !current_insp.game_module_built) {
         CompileProjectModuleResult mod_res{};
         std::string mod_err;
-        if (!compile_project_game_module(project_dir, mod_res, mod_err)) {
+        if (!compile_selected_engine(project_dir, mod_res, mod_err)) {
             status_message_ = "Game module compile failed: " + mod_err;
             status_tone_ = EditorTone::danger;
             return;
@@ -2385,7 +2626,7 @@ void LauncherApplication::bundle_selected_project_runtime() {
     }
     BundleProjectRuntimeResult res{};
     std::string err;
-    if (!bundle_project_runtime(selected.entry.project_directory, res, err)) {
+    if (!bundle_selected_engine(selected.entry.project_directory, res, err)) {
         status_message_ = "Game build failed: " + err;
         status_tone_ = EditorTone::danger;
         return;
@@ -2407,7 +2648,7 @@ void LauncherApplication::compile_selected_project_game_module() {
     }
     CompileProjectModuleResult res{};
     std::string err;
-    if (!compile_project_game_module(selected.entry.project_directory, res, err)) {
+    if (!compile_selected_engine(selected.entry.project_directory, res, err)) {
         status_message_ = "Game module compile failed: " + err;
         status_tone_ = EditorTone::danger;
         return;

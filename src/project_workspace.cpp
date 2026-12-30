@@ -341,7 +341,7 @@ void LauncherApplication::build_project_properties(const CachedProjectItem& item
                 }
                 if (chosen) ImGui::SetItemDefaultFocus();
             }
-            if (disk.scene_relative_paths.empty()) ImGui::TextDisabled("No scenes in assets/scenes/");
+            if (disk.scene_relative_paths.empty()) ImGui::TextDisabled("No scenes found in this project.");
             ImGui::EndCombo();
         }
     };
@@ -366,7 +366,7 @@ void LauncherApplication::build_project_properties(const CachedProjectItem& item
         return;
     case Inspector::scenes:
         ImGui::TextDisabled("Choose the scene to open at startup.");
-        if (disk.scene_relative_paths.empty()) ImGui::TextDisabled("No JSON scenes in assets/scenes/");
+        if (disk.scene_relative_paths.empty()) ImGui::TextDisabled("No scenes found in this project.");
         for (const auto& scene : disk.scene_relative_paths) {
             const bool startup = scene == manifest.startup_scene;
             if (ImGui::Selectable(scene.c_str(), startup) && !startup) {

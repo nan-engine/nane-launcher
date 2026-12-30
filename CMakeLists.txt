@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(nane_launcher VERSION 0.1.10 LANGUAGES C CXX)
+project(nane_launcher VERSION 0.1.11 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(FetchContent)
@@ -121,6 +121,9 @@ if(BUILD_TESTING)
                 "${sdk_runtime}")
             add_test(NAME launcher_plugins COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/plugins.py" "$<TARGET_FILE:nane_launcher>")
+            add_test(NAME launcher_binary_scenes COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/scenes.py" "$<TARGET_FILE:nane_launcher>")
+            set_tests_properties(launcher_binary_scenes PROPERTIES SKIP_RETURN_CODE 77)
         endif()
     endif()
     add_test(NAME launcher_catalog COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:nane_launcher>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/catalog.cmake")

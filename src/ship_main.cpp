@@ -24,6 +24,8 @@ bool resolve_ship() {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc != 4) return 2;
+    // A bad installation must fail the CLI job without a modal system dialog.
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     try {
         const std::filesystem::path bin(argv[1]);
         if (!bin.is_absolute() || !SetEnvironmentVariableW(L"NANE_ENGINE_BIN", bin.c_str()) ||
